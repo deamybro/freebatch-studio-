@@ -5,6 +5,15 @@ from __future__ import annotations
 import json
 
 from app.runtime import RuntimeConfig
+from run import _is_loopback_host
+
+
+def test_public_bind_detection():
+    assert _is_loopback_host("127.0.0.1") is True
+    assert _is_loopback_host("::1") is True
+    assert _is_loopback_host("localhost") is True
+    assert _is_loopback_host("0.0.0.0") is False
+    assert _is_loopback_host("studio.example.com") is False
 
 
 class TestRuntimeConfig:

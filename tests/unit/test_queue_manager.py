@@ -373,5 +373,112 @@ class TestQueueManager:
         qm.start()
         await qm.stop()
 
+    async def test_worker_processes_jobs_concurrently(self, db, settings):
+        settings.output_dir_path().mkdir(parents=True, exist_ok=True)
+        _seed_free(db)
+        bid = db.create_batch("concurrent", "image", None)
+        db.create_jobs(bid, [_job_dict(i) for i in range(3)])
+        png = __import__("base64").b64encode(b"\x89PNG\r\n\x1a\n" + b"\x00" * 8).decode()
+
+        class SlowProvider(FakeProvider):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                self.active = 0
+                self.max_active = 0
+
+            async def submit(self, job):
+                self.active += 1
+                self.max_active = max(self.max_active, self.active)
+                try:
+                    await asyncio.sleep(0.05)
+                    return SubmitResult(status="processing", b64_output=png, actual_settings={"size": "1K"})
+                finally:
+                    self.active -= 1
+
+        provider = SlowProvider(db)
+        qm = self._qm(db, _fake_runtime(db, settings), {"agnes_image": provider})
+        qm.start()
+        try:
+            for _ in range(40):
+                if db.batch_counts(bid) == (3, 0):
+                    break
+                await asyncio.sleep(0.05)
+        finally:
+            await qm.stop()
+        assert db.batch_counts(bid) == (3, 0)
+        assert provider.max_active >= 2
+
     async def test_iso_add_seconds(self):
         assert _iso_add_seconds(60).endswith("+00:00") or "T" in _iso_add_seconds(60)
+
+    async def test_chained_fallback_skips_unconfigured_and_handles_raw_output(self, db, settings):
+        from app.providers.registry import seed_metadata
+
+        settings.output_dir_path().mkdir(parents=True, exist_ok=True)
+        seed_metadata(db)
+        bid = db.create_batch("chain", "image", "cloudflare_image")
+        db.create_jobs(
+            bid,
+            [
+                {
+                    "job_index": 0,
+                    "type": "text_to_image",
+                    "prompt": "chained sky",
+                    "provider": "agnes_image",
+                    "model": None,
+                    "fallback_provider": "cloudflare_image",
+                    "max_attempts": 3,
+                    "requested_settings": {
+                        "_fallback_chain": ["pollinations_image", "nvidia_image", "ai_horde"]
+                    },
+                }
+            ],
+        )
+        job = db.list_jobs(bid)[0]
+        png_raw = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
+
+        class UnconfiguredProvider(FakeProvider):
+            def is_configured(self):
+                return False
+
+        agnes = FakeProvider(db, submit_error=ProviderError("quota", "daily limit reached"))
+        cloudflare = UnconfiguredProvider(db)
+        pollinations = FakeProvider(db, submit_error=ProviderError("server", "502"))
+        nvidia = FakeProvider(
+            db,
+            submit_result=SubmitResult(status="processing", raw_output=png_raw),
+        )
+        qm = self._qm(
+            db,
+            _fake_runtime(db, settings),
+            {
+                "agnes_image": agnes,
+                "cloudflare_image": cloudflare,
+                "pollinations_image": pollinations,
+                "nvidia_image": nvidia,
+                "ai_horde": FakeProvider(db),
+            },
+        )
+        # Quota immediately hops over unconfigured cloudflare -> pollinations.
+        db.claim_job(job["id"])
+        await qm._process_job(job["id"])
+        after_quota = db.get_job(job["id"])
+        assert after_quota["provider"] == "pollinations_image"
+        assert after_quota["fallback_provider"] == "nvidia_image"
+        assert after_quota["status"] == "pending"
+
+        # Pollinations server failure advances after retries -> nvidia saves raw_output.
+        db.set_job_attempts(job["id"], 2) if hasattr(db, "set_job_attempts") else db._run(
+            "UPDATE jobs SET attempts=2 WHERE id=?", (job["id"],)
+        )
+        db.claim_job(job["id"])
+        await qm._process_job(job["id"])
+        after_server = db.get_job(job["id"])
+        assert after_server["provider"] == "nvidia_image"
+        assert after_server["status"] == "pending"
+
+        db.claim_job(job["id"])
+        await qm._process_job(job["id"])
+        done = db.get_job(job["id"])
+        assert done["status"] == "completed"
+        assert (settings.output_dir_path() / done["local_output_path"]).read_bytes() == png_raw

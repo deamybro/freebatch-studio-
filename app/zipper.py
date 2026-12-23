@@ -24,6 +24,7 @@ def create_batch_zip(
     include_metadata: bool = True,
     out_root: Path | None = None,
     completed_files: set[str] | None = None,
+    temp_dir: Path | None = None,
 ) -> Path:
     """Create a ZIP of a batch's outputs and return its path.
 
@@ -38,7 +39,7 @@ def create_batch_zip(
     if not out_dir.exists():
         raise FileNotFoundError(f"batch {batch_id} has no output directory")
 
-    tmp = Path(tempfile.gettempdir()) / "freebatch-zips"
+    tmp = temp_dir or Path(tempfile.gettempdir()) / "freebatch-zips"
     tmp.mkdir(parents=True, exist_ok=True)
     zip_path = tmp / f"batch_{batch_id}.zip"
 

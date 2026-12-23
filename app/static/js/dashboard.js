@@ -55,16 +55,19 @@
   function renderProviders(d) {
     provEl.innerHTML = '';
     const p = d.providers || {};
-    const names = ['agnes_image', 'agnes_video', 'ai_horde', 'wangp', 'comfyui'];
+    const names = Object.keys(p).length
+      ? Object.keys(p)
+      : [
+          'agnes_image', 'cloudflare_image', 'pollinations_image', 'nvidia_image',
+          'ai_horde', 'agnes_video', 'pollinations_video', 'nvidia_video',
+        ];
     names.forEach((n) => {
       const h = p[n];
-      let txt = n;
+      let txt = '—';
       if (h) {
-        if (h.state === 'unavailable' || h.reachable === false) txt += ' · offline';
-        else if (h.reachable) txt += ' · online';
-        else txt += ' · not configured';
-      } else {
-        txt += ' · —';
+        if (h.state === 'unavailable' || h.reachable === false) txt = 'offline';
+        else if (h.reachable) txt = 'online';
+        else txt = 'not configured';
       }
       provEl.appendChild(FB.el('div', { class: 'k' }, n));
       provEl.appendChild(FB.el('div', { class: 'v' }, txt));
@@ -74,14 +77,14 @@
   }
 
   function renderBatches(d) {
-    const div = document.createElement('div');
-    div.className = 'list';
     FB.api('/api/batches?limit=5').then((data) => {
       if (!data.batches.length) {
         recentEl.innerHTML = '<span class="muted">No batches yet. Create one from the left menu.</span>';
         return;
       }
-      div.innerHTML = '';
+      const target = recentEl.classList.contains('list') ? recentEl : document.createElement('div');
+      if (!recentEl.classList.contains('list')) target.className = 'list';
+      target.innerHTML = '';
       data.batches.forEach((b) => {
         const pct = b.total_jobs ? Math.round((b.completed_jobs / b.total_jobs) * 100) : 0;
         const item = FB.el('div', { class: 'batch-item' });
@@ -97,10 +100,12 @@
           b.completed_jobs + '/' + b.total_jobs + ' · failed ' + b.failed_jobs +
           ' · ' + b.media_type);
         item.appendChild(meta);
-        div.appendChild(item);
+        target.appendChild(item);
       });
-      recentEl.innerHTML = '';
-      recentEl.appendChild(div);
+      if (target !== recentEl) {
+        recentEl.innerHTML = '';
+        recentEl.appendChild(target);
+      }
     }).catch(() => {});
   }
 

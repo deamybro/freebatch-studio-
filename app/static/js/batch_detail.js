@@ -19,12 +19,12 @@
       const d = await FB.api(url);
       jobsTotal = d.total;
       const b = d.batch;
-      setStat('stTotal', b.total_jobs);
-      setStat('stDone', b.completed_jobs);
-      setStat('stFailed', b.failed_jobs);
+      setStat('stTotal', d.total);
+      setStat('stDone', d.counts.completed || 0);
+      setStat('stFailed', d.counts.failed || 0);
       setStat('stPending', (d.counts.pending || 0));
       setStat('stActive', (d.counts.processing || 0) + (d.counts.polling || 0) + (d.counts.queued_remote || 0));
-      const pct = b.total_jobs ? Math.round((b.completed_jobs / b.total_jobs) * 100) : 0;
+      const pct = d.total ? Math.round(((d.counts.completed || 0) / d.total) * 100) : 0;
       document.getElementById('progressBar').style.width = pct + '%';
       const meta = document.getElementById('batchMeta');
       meta.textContent = 'status: ' + b.status + ' · ' + b.media_type +

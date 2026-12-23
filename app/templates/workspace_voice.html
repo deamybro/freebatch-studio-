@@ -1,0 +1,105 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-head">
+  <div><a class="workspace-back" href="/productions/{{ production_id }}">{{ production.title }}</a>
+    <h1>Voiceover</h1><p class="page-subtitle">Direct the AI narrator or record your own take for each shot.</p>
+  </div>
+</div>
+{% include "workspace_nav.html" %}
+<div id="voiceWorkspace" data-production-id="{{ production_id }}" class="workspace-grid">
+  <div>
+    <section class="card">
+      <h2>Scene and script</h2>
+      <label for="voiceScene">Scene</label>
+      <select id="voiceScene">
+        {% for scene in scenes %}<option value="{{ scene.id }}">{{ loop.index }} · {{ scene.title or 'Untitled scene' }}</option>{% endfor %}
+      </select>
+      <div id="sceneRead" class="script-copy workspace-script"></div>
+      <div id="savedTake" hidden>
+        <p id="savedTakeLabel" class="muted"></p>
+        <audio id="savedAudio" controls preload="metadata"></audio>
+        <a id="downloadTake" class="btn workspace-action" download="voiceover.wav">Download WAV</a>
+        <button id="reuseOriginal" class="btn workspace-action" type="button" hidden>Edit original take</button>
+      </div>
+    </section>
+    <section class="card">
+      <h2>{{ 'Local narrator' if local_voice else 'AI delivery' }}</h2>
+      {% if kokoro_voices %}
+      <label for="narratorVoice">Narrator</label>
+      <select id="narratorVoice">
+        <option value="">Default narrator</option>
+        {% if production.voice and production.voice.startswith('kokoro:') and production.voice[7:] not in kokoro_voices %}
+        <option value="{{ production.voice }}" selected>Saved Kokoro voice (unavailable)</option>
+        {% endif %}
+        {% for prefix, region in [('a', 'American English'), ('b', 'British English')] %}
+        <optgroup label="{{ region }} · Kokoro">
+          {% for voice in kokoro_voices if voice.startswith(prefix) %}
+          <option value="kokoro:{{ voice }}" {% if production.voice == 'kokoro:' ~ voice %}selected{% endif %}>{{ voice[3:]|title }} · {{ 'female' if voice[1] == 'f' else 'male' }}</option>
+          {% endfor %}
+        </optgroup>
+        {% endfor %}
+      </select>
+      {% endif %}
+      <label for="voicePreset">{{ 'Pace' if local_voice else 'Delivery preset' }}</label>
+      <select id="voicePreset">
+        {% if local_voice %}
+        <option value="Conversational" {% if production.voice_direction not in ('Measured', 'Brisk') %}selected{% endif %}>Conversational</option>
+        <option value="Measured" {% if production.voice_direction == 'Measured' %}selected{% endif %}>Measured</option>
+        <option value="Brisk" {% if production.voice_direction == 'Brisk' %}selected{% endif %}>Brisk</option>
+        {% else %}
+        <option value="">Choose a preset</option>
+        <option value="Warm and conversational. Use natural breaths and gentle emphasis.">Warm documentary</option>
+        <option value="Intimate and restrained. Make the opening immediate, pause before the reveal, and let the final line settle.">Cinematic storyteller</option>
+        <option value="Clear and energetic, with a brief pause on each important comparison. Keep technical terms easy to follow.">Clear explainer</option>
+        {% endif %}
+      </select>
+      {% if local_voice %}<textarea id="voiceDirection" hidden>{{ production.voice_direction if production.voice_direction in ('Measured', 'Brisk') else 'Conversational' }}</textarea>{% else %}
+      <label for="voiceDirection">Direction</label>
+      <textarea id="voiceDirection" rows="3" maxlength="400" placeholder="Leave a beat before the reveal. Lower the intensity on the final line.">{{ production.voice_direction }}</textarea>
+      {% endif %}
+      <div class="row-gap workspace-action">
+        <button id="saveDirection" class="btn btn-primary" type="button" {% if not can_edit_voice %}disabled{% endif %}>Save for this production</button>
+        <button id="previewDirection" class="btn" type="button" {% if not voice_ready %}disabled{% endif %}>Preview voice</button>
+      </div>
+      {% if not voice_ready %}<p class="muted">Configure narration to preview the voice.</p>{% endif %}
+      <audio id="voicePreview" controls preload="none" hidden></audio>
+    </section>
+  </div>
+  <section class="card workspace-panel">
+    <h2>Record or upload a take</h2>
+    {% if can_edit_voice and ffmpeg_ready %}
+      <p class="muted">Read the selected scene’s script. Studio uses the cleaned take during assembly.</p>
+      <div class="row-gap"><button id="startRecording" class="btn btn-primary" type="button">Record</button><button id="stopRecording" class="btn" type="button" disabled>Stop</button></div>
+      <label for="voiceFile">Audio file</label>
+      <input id="voiceFile" type="file" accept="audio/*,.webm,.m4a">
+      <p class="muted">Upload a recording or voice track you have permission to use. Up to 20 MB and three minutes per scene.</p>
+      <audio id="rawAudio" controls preload="metadata" hidden></audio>
+      <label class="check-row"><input id="trimVoice" type="checkbox" checked> Shorten long pauses</label>
+      <label class="check-row"><input id="denoiseVoice" type="checkbox" checked> Reduce steady background noise</label>
+      <details>
+        <summary>Cut filler words or mistakes</summary>
+        <p class="muted">Play the take, then mark the start and end of the word or phrase to cut.</p>
+        <div class="field-grid two">
+          <div><label for="cutStart">From (seconds)</label><input id="cutStart" type="number" min="0" max="180" step=".01"></div>
+          <div><label for="cutEnd">To (seconds)</label><input id="cutEnd" type="number" min="0" max="180" step=".01"></div>
+        </div>
+        <div class="row-gap workspace-action">
+          <button id="markStart" class="btn" type="button">Mark start</button>
+          <button id="markEnd" class="btn" type="button">Mark end</button>
+          <button id="addVoiceCut" class="btn" type="button">Add cut</button>
+        </div>
+        {% if filler_ready %}<button id="suggestFillers" class="btn workspace-action" type="button" disabled>Suggest English filler cuts</button><div id="fillerResults"></div>{% endif %}
+        <ul id="voiceCuts" class="cut-list"></ul>
+      </details>
+      <button id="cleanVoice" class="btn btn-primary workspace-action" type="button" disabled>Clean and use for this scene</button>
+    {% elif not can_edit_voice %}
+      <p class="muted">This production’s voice tracks are locked for assembly or export.</p>
+    {% else %}
+      <p class="muted">Voice cleanup requires FFmpeg and ffprobe on the Studio server.</p>
+    {% endif %}
+    <p id="voiceStatus" class="alert" role="status" hidden></p>
+  </section>
+</div>
+<script id="voiceScenes" type="application/json">{{ voice_scenes|tojson }}</script>
+{% endblock %}
+{% block scripts %}<script src="/static/js/workspace_voice.js?v=kokoro"></script>{% endblock %}

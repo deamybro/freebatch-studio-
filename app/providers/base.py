@@ -75,6 +75,7 @@ class SubmitResult:
     remote_video_id: str | None = None
     remote_output_url: str | None = None
     b64_output: str | None = None
+    raw_output: bytes | None = None
     actual_settings: dict[str, Any] = field(default_factory=dict)
     model: str | None = None
     sanitized_payload: dict[str, Any] = field(default_factory=dict)
@@ -87,6 +88,7 @@ class PollResult:
     progress: int | None = None
     remote_output_url: str | None = None
     b64_output: str | None = None
+    raw_output: bytes | None = None
     actual_settings: dict[str, Any] = field(default_factory=dict)
     model: str | None = None
     error: str | None = None
@@ -100,6 +102,11 @@ def classify_http_error(exc: httpx.HTTPStatusError) -> ProviderError:
         retry_after = _parse_retry_after(exc.response.headers.get("retry-after"))
         return ProviderError(
             "rate_limit", "rate limited (HTTP 429)", retry_after=retry_after,
+            status_code=status, http_body=body,
+        )
+    if status == 402:
+        return ProviderError(
+            "quota", "provider quota or free credits exhausted (HTTP 402)",
             status_code=status, http_body=body,
         )
     if status == 401 or status == 403:

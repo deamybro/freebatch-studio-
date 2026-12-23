@@ -3,7 +3,21 @@
 <div class="page-head"><h1>Providers</h1></div>
 <div id="pricingBanner"></div>
 <div id="providersGrid" class="grid"></div>
+<section class="card" style="margin-top:18px">
+  <h2>Provider strategy</h2>
+  <p class="muted">Integrated providers are used automatically. The others are expansion options and require their own account or hardware.</p>
+  <div class="table-wrap"><table><thead><tr><th>Provider</th><th>Media</th><th>Best use</th><th>Status</th></tr></thead><tbody>
+    <tr><td>Agnes Image</td><td>Images</td><td>Primary image generation and portrait references</td><td><span class="badge badge-ok">integrated</span></td></tr>
+    <tr><td>Cloudflare Workers AI</td><td>Images</td><td>10,000 free Neurons/day (~40 FLUX.1-schnell images + FLUX.2 portrait refs)</td><td><span class="badge badge-ok">integrated</span></td></tr>
+    <tr><td>Pollinations Image</td><td>Images</td><td>Free tier image models (FLUX.1-schnell, Z-Image Turbo, FLUX.2-klein, MAI-2.7)</td><td><span class="badge badge-ok">integrated</span></td></tr>
+    <tr><td>Pollinations Video</td><td>Video</td><td>Wan / Seedance / Veo clips (requires paid Pollen top-up; blocked in FREE-ONLY mode)</td><td><span class="badge badge-warn">integrated · paid top-up</span></td></tr>
+    <tr><td>NVIDIA NIM Image</td><td>Images</td><td>Free non-commercial FLUX.2 / FLUX.3 Klein prototyping</td><td><span class="badge badge-ok">integrated</span></td></tr>
+    <tr><td>AI Horde</td><td>Images</td><td>Free community fallback; zero API key needed, slower queues</td><td><span class="badge badge-ok">integrated</span></td></tr>
+    <tr><td>Agnes Video</td><td>Video</td><td>Primary free/trial motion clips when its API is healthy</td><td><span class="badge badge-warn">integrated · availability varies</span></td></tr>
+    <tr><td>ComfyUI / WanGP</td><td>Images + video</td><td>Private local generation on a GPU VPS or workstation</td><td><span class="badge badge-muted">planned local</span></td></tr>
+  </tbody></table></div>
+</section>
 {% endblock %}
 {% block scripts %}
-<script src="/static/js/providers.js"></script>
+<script src="/static/js/providers.js?v=20261218-peakui"></script>
 {% endblock %}

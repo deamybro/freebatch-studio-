@@ -137,6 +137,29 @@ async def stream_download(
         raise
 
 
+def write_binary_output(
+    data: bytes,
+    dest_dir: Path,
+    filename: str,
+    *,
+    max_size_mb: int = 200,
+    allowed_mimes: set[str] | None = None,
+) -> Path:
+    """Validate raw image/video bytes via magic header sniffing and write safely."""
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    final_path = dest_dir / sanitize_filename(filename, _MAX_NAME)
+    max_bytes = max_size_mb * 1024 * 1024
+    if not data:
+        raise DownloadError("empty binary payload")
+    if len(data) > max_bytes:
+        raise DownloadError(f"payload exceeded {max_size_mb}MB")
+    mime = sniff_mime(data[:1024])
+    if not mime_is_allowed(mime, allowed_mimes):
+        raise DownloadError(f"unexpected content type {mime!r} in binary payload")
+    final_path.write_bytes(data)
+    return final_path
+
+
 def write_base64_image(
     b64: str,
     dest_dir: Path,
@@ -146,22 +169,14 @@ def write_base64_image(
     allowed_mimes: set[str] | None = None,
 ) -> Path:
     """Decode a base64 image body and write it to disk with validation."""
-    dest_dir.mkdir(parents=True, exist_ok=True)
-    final_path = dest_dir / sanitize_filename(filename, _MAX_NAME)
     try:
         data = base64.b64decode(b64, validate=True)
     except (binascii.Error, ValueError) as exc:
         raise DownloadError("invalid base64 payload") from exc
-    max_bytes = max_size_mb * 1024 * 1024
-    if not data:
-        raise DownloadError("empty base64 payload")
-    if len(data) > max_bytes:
-        raise DownloadError(f"payload exceeded {max_size_mb}MB")
-    mime = sniff_mime(data[:1024])
-    if not mime_is_allowed(mime, allowed_mimes):
-        raise DownloadError(f"unexpected content type {mime!r} in base64 payload")
-    final_path.write_bytes(data)
-    return final_path
+    return write_binary_output(
+        data, dest_dir, filename,
+        max_size_mb=max_size_mb, allowed_mimes=allowed_mimes,
+    )
 
 
 def cleanup_part_files(dest_dir: Path) -> int:

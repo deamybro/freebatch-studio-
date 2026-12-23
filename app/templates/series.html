@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-head">
+  <div>
+    {% if series %}<a class="workspace-back" href="/series">Series</a>{% endif %}
+    <h1>{{ series.name if series else 'Series' }}</h1>
+    <p class="page-subtitle">{{ series.description if series else 'Keep episodes and reusable character portraits together.' }}</p>
+  </div>
+  {% if series %}<a class="btn btn-primary" href="/productions/new?series_id={{ series.id }}">New episode</a>{% endif %}
+</div>
+{% if not series %}
+<div class="workspace-grid">
+  <section>
+    <div class="series-grid">
+      {% for item in series_list %}
+      <a class="card series-tile" href="/series/{{ item.id }}"><h2>{{ item.name }}</h2><p>{{ item.description }}</p><span class="muted">{{ item.episode_count }} {{ 'episode' if item.episode_count == 1 else 'episodes' }}</span></a>
+      {% else %}<p class="muted">Create a series to start grouping your productions.</p>{% endfor %}
+    </div>
+  </section>
+  <section class="card"><h2>New series</h2>
+    <form id="createSeries"><label for="seriesName">Series name</label><input id="seriesName" required maxlength="120">
+      <label for="seriesDescription">Story or brand notes</label><textarea id="seriesDescription" rows="3" maxlength="2000"></textarea>
+      <button class="btn btn-primary workspace-action">Create series</button>
+    </form>
+  </section>
+</div>
+{% else %}
+<div class="workspace-grid">
+  <section aria-labelledby="episodesHeading">
+    <h2 id="episodesHeading">Episodes</h2>
+    {% for episode in episodes %}
+    <article class="card episode-tile">
+      <div class="section-head"><a href="/productions/{{ episode.id }}"><strong>{{ episode.title }}</strong></a><span class="muted">{{ episode.status|replace('_', ' ') }}</span></div>
+      <div class="row-gap">
+        <a href="/productions/{{ episode.id }}#story">Script</a>
+        <a href="/productions/{{ episode.id }}#shots">Shots</a>
+        <a href="/productions/{{ episode.id }}/voice">Voiceover</a>
+        <a href="/productions/{{ episode.id }}/thumbnail">Thumbnail</a>
+        {% if episode.final_output_path %}<a href="/productions/{{ episode.id }}#export">Final video</a>{% endif %}
+      </div>
+    </article>
+    {% else %}<p class="muted">Start a new episode or add an existing production.</p>{% endfor %}
+  </section>
+  <aside>
+    <section class="card"><h2>Series cast</h2>
+      <p class="muted">New episodes match character names to these portraits.</p>
+      <form id="seriesCast" data-series-id="{{ series.id }}">
+        <div class="character-options">
+          {% for person in cast %}
+          <label class="character-option"><input type="checkbox" value="{{ person.id }}" checked>
+            <img src="/api/characters/{{ person.id }}/portrait" alt="" loading="lazy"><span>{{ person.name }}</span></label>
+          {% else %}<p class="muted">No cast portraits added to this series yet.</p>{% endfor %}
+        </div>
+        <details class="character-selector">
+          <summary>Add existing portraits</summary>
+          <div class="character-options">
+            {% for person in library if person.id not in series.character_ids %}
+            <label class="character-option"><input type="checkbox" value="{{ person.id }}">
+              <img src="/api/characters/{{ person.id }}/portrait" alt="" loading="lazy"><span>{{ person.name }}</span></label>
+            {% else %}<p class="muted">Save more portraits from <a href="/productions/new">New production</a>.</p>{% endfor %}
+          </div>
+        </details>
+        <button class="btn workspace-action">Save cast</button>
+      </form>
+    </section>
+    <section class="card"><h2>Add an existing production</h2>
+      <form id="assignSeries" data-series-id="{{ series.id }}">
+        <label for="existingProduction">Production</label><select id="existingProduction" required>
+          <option value="">Choose a production</option>
+          {% for episode in productions if not episode.series_id %}<option value="{{ episode.id }}">{{ episode.title }}</option>{% endfor %}
+        </select>
+        <button class="btn workspace-action">Add to series</button>
+      </form>
+    </section>
+  </aside>
+</div>
+{% endif %}
+<p id="seriesStatus" class="alert" role="status" hidden></p>
+{% endblock %}
+{% block scripts %}<script src="/static/js/series.js"></script>{% endblock %}

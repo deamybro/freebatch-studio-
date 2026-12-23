@@ -13,7 +13,7 @@ import tempfile
 from pathlib import Path
 
 import pytest
-from app.config import Settings
+from app.config import Settings, get_settings
 from app.database import Database
 
 TEST_DATA_DIR = Path(tempfile.mkdtemp(prefix="freebatch-tests-"))
@@ -23,6 +23,7 @@ def make_settings(**overrides) -> Settings:
     base = {
         "data_dir": str(TEST_DATA_DIR / "data"),
         "output_dir": str(TEST_DATA_DIR / "outputs"),
+        "editor_upload_dir": str(TEST_DATA_DIR / "editor"),
         "logs_dir": str(TEST_DATA_DIR / "logs"),
         "db_path": str(TEST_DATA_DIR / "test.db"),
         "log_level": "CRITICAL",
@@ -31,7 +32,7 @@ def make_settings(**overrides) -> Settings:
         "large_batch_warn_threshold": 50,
     }
     base.update(overrides)
-    return Settings(**base)
+    return Settings(_env_file=None, **base)
 
 
 @pytest.fixture
@@ -51,10 +52,18 @@ def db(settings: Settings) -> Database:
 @pytest.fixture(autouse=True)
 def _isolate_env(monkeypatch):
     """Never let real provider keys leak into test runs."""
+    monkeypatch.setenv("FREEBATCH_IGNORE_DOTENV", "1")
     monkeypatch.delenv("AGNES_API_KEY", raising=False)
     monkeypatch.delenv("AI_HORDE_API_KEY", raising=False)
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    monkeypatch.delenv("CLOUDFLARE_ACCOUNT_ID", raising=False)
+    monkeypatch.delenv("CLOUDFLARE_API_TOKEN", raising=False)
+    monkeypatch.delenv("POLLINATIONS_API_KEY", raising=False)
+    monkeypatch.delenv("NVIDIA_API_KEY", raising=False)
     monkeypatch.delenv("FREE_ONLY_MODE", raising=False)
+    get_settings.cache_clear()
     yield
+    get_settings.cache_clear()
 
 
 @pytest.fixture(autouse=True)
@@ -130,7 +139,7 @@ def seed_pricing(db: Database) -> None:
             },
             {
                 "provider": "agnes_video",
-                "model": "agnes-video-v2.0",
+                "model": "agnes-video-2.5-flash",
                 "pricing_status": "free",
                 "enabled": True,
                 "expected_price": "0",

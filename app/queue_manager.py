@@ -18,7 +18,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from datetime import UTC
+import uuid
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.database import Database, utcnow
@@ -27,6 +28,7 @@ from app.downloader import (
     cleanup_part_files,
     stream_download,
     write_base64_image,
+    write_binary_output,
 )
 from app.manifest import batch_output_dir, write_manifest
 from app.pricing import PricingError, check_free_only
@@ -77,11 +79,13 @@ class QueueManager:
         self.client = client
         self._stop = False
         self._tasks: list[asyncio.Task] = []
+        self._in_flight: set[asyncio.Task] = set()
         self._cancel_tasks: list[asyncio.Task] = []
+        self._worker_id = uuid.uuid4().hex
 
     # -- lifecycle -------------------------------------------------------
     def start(self) -> None:
-        loop = asyncio.get_event_loop()
+        loop = asyncio.get_running_loop()
         self._stop = False
         self._tasks = [
             loop.create_task(self._worker_loop(), name="freebatch-worker"),
@@ -90,10 +94,13 @@ class QueueManager:
 
     async def stop(self) -> None:
         self._stop = True
-        for task in self._tasks:
+        pending = [*self._tasks, *self._in_flight]
+        for task in pending:
             task.cancel()
-        await asyncio.gather(*self._tasks, return_exceptions=True)
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
         self._tasks = []
+        self._in_flight.clear()
 
     def reconcile_on_startup(self) -> dict[str, int]:
         """Restart recovery: reconcile stale states and clean .part files."""
@@ -110,16 +117,36 @@ class QueueManager:
     # -- worker ----------------------------------------------------------
     async def _worker_loop(self) -> None:
         logger.info("queue worker started")
+        sem = asyncio.Semaphore(3)
+
+        async def _run_claimed(job_id: int) -> None:
+            try:
+                await self._process_job(job_id)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("worker job %s error", job_id)
+            finally:
+                sem.release()
+
         while not self._stop:
             try:
-                job = self.db.pick_next_pending_job(utcnow())
-                if job is None:
-                    await asyncio.sleep(1.0)
-                    continue
-                claimed = self.db.claim_job(job["id"])
-                if not claimed:
-                    continue
-                await self._process_job(job["id"])
+                await sem.acquire()
+                handed_off = False
+                try:
+                    job = self.db.pick_next_pending_job(utcnow())
+                    if job is None:
+                        await asyncio.sleep(1.0)
+                        continue
+                    if not self.db.claim_job(job["id"]):
+                        continue
+                    task = asyncio.create_task(_run_claimed(job["id"]))
+                    self._in_flight.add(task)
+                    task.add_done_callback(self._in_flight.discard)
+                    handed_off = True
+                finally:
+                    if not handed_off:
+                        sem.release()
             except asyncio.CancelledError:
                 raise
             except Exception:
@@ -186,12 +213,12 @@ class QueueManager:
             )
             return
 
-        # Synchronous result (Agnes Image): download / decode now.
+        # Synchronous result: download / decode / write bytes now.
         try:
             await self._handle_output(
                 job_id, remote_url=result.remote_output_url,
-                b64=result.b64_output, actual=result.actual_settings,
-                model=result.model,
+                b64=result.b64_output, raw_bytes=result.raw_output,
+                actual=result.actual_settings, model=result.model,
             )
         except DownloadError as exc:
             await self._handle_download_failure(job_id, job, exc, attempts, max_attempts)
@@ -212,6 +239,8 @@ class QueueManager:
         if exc.category in NON_RETRYABLE_CATEGORIES:
             self._fail_job(job_id, exc.category, exc.message)
             return
+        if exc.category == "quota" and await self._try_fallback(job_id, job, exc):
+            return
         if attempts < max_attempts:
             delay = backoff_seconds(attempts)
             if exc.retry_after:
@@ -227,31 +256,59 @@ class QueueManager:
         self._fail_job(job_id, exc.category, exc.message)
 
     async def _try_fallback(self, job_id: int, job: Any, exc: ProviderError) -> bool:
-        fallback = job["fallback_provider"]
         req = job["requested_settings"]
         if isinstance(req, str):
             req = json.loads(req or "{}")
-        if not fallback or fallback == job["provider"] or req.get("_fallback_used"):
+        chain = [str(item) for item in (req.get("_fallback_chain") or []) if item]
+        if req.get("_fallback_used") and not chain and not job["fallback_provider"]:
             return False
-        provider = self.providers.get(fallback)
-        if provider is None:
+        tried = set(req.get("_tried_providers") or [])
+        tried.add(job["provider"])
+        candidates: list[str] = []
+        for cand in [job["fallback_provider"], *chain]:
+            if cand and cand not in tried and cand not in candidates:
+                candidates.append(cand)
+        if not candidates:
             return False
         # Fallback is for technical availability only - never content policy.
         if exc.category in NON_RETRYABLE_CATEGORIES:
             return False
-        try:
-            check_free_only(
-                self.db, fallback, None,
-                self.runtime.get_bool("free_only_mode", True),
+
+        free_only = self.runtime.get_bool("free_only_mode", True)
+        for idx, cand in enumerate(candidates):
+            provider = self.providers.get(cand)
+            if provider is None:
+                continue
+            if not getattr(provider, "is_configured", lambda: True)():
+                continue
+            try:
+                check_free_only(self.db, cand, None, free_only)
+            except PricingError:
+                logger.warning("fallback %s blocked by pricing guard", cand)
+                continue
+            validate = getattr(provider, "validate_job", None)
+            if validate:
+                try:
+                    await validate({**dict(job), "provider": cand, "model": None})
+                except ProviderError:
+                    continue
+
+            remaining = candidates[idx + 1 :]
+            self.db.log_event(
+                job_id, job["provider"], "fallback_switch",
+                {"to": cand, "reason": exc.category},
             )
-        except PricingError:
-            logger.warning("fallback %s blocked by pricing guard", fallback)
-            return False
-        self.db.log_event(job_id, job["provider"], "fallback_switch",
-                          {"to": fallback, "reason": exc.category})
-        self.db.switch_fallback(job_id, fallback, None)
-        logger.info("job %s switched to fallback provider %s", job_id, fallback)
-        return True
+            if remaining or chain:
+                self.db.switch_fallback(
+                    job_id, cand, None,
+                    next_fallback=remaining[0] if remaining else None,
+                    remaining_chain=remaining[1:] if len(remaining) > 1 else [],
+                )
+            else:
+                self.db.switch_fallback(job_id, cand, None)
+            logger.info("job %s switched to fallback provider %s", job_id, cand)
+            return True
+        return False
 
     async def _handle_download_failure(
         self, job_id: int, job: Any, exc: Exception,
@@ -270,7 +327,7 @@ class QueueManager:
     # -- output handling -------------------------------------------------
     async def _handle_output(
         self, job_id: int, *, remote_url: str | None, b64: str | None,
-        actual: dict, model: str | None,
+        actual: dict, model: str | None, raw_bytes: bytes | None = None,
     ) -> None:
         job = self.db.get_job(job_id)
         if not job:
@@ -286,7 +343,12 @@ class QueueManager:
         timeout = self.runtime.get_int("download_timeout_seconds", 300)
         allowed = self.providers[job["provider"]].output_mime()
 
-        if b64:
+        if raw_bytes is not None:
+            path = write_binary_output(
+                raw_bytes, out_dir, filename,
+                max_size_mb=max_download_mb, allowed_mimes=allowed,
+            )
+        elif b64:
             path = write_base64_image(
                 b64, out_dir, filename,
                 max_size_mb=max_download_mb, allowed_mimes=allowed,
@@ -334,15 +396,30 @@ class QueueManager:
     # -- poller ----------------------------------------------------------
     async def _poller_loop(self) -> None:
         logger.info("queue poller started")
+        sem = asyncio.Semaphore(3)
+
+        async def _poll_one(job: Any) -> None:
+            async with sem:
+                lease_until = (
+                    datetime.now(UTC) + timedelta(seconds=max(30, interval * 3))
+                ).isoformat(timespec="seconds")
+                if not self.db.claim_remote_poll(
+                    job["id"], self._worker_id, lease_until,
+                ):
+                    return
+                try:
+                    await self._poll_job(job)
+                except Exception:
+                    logger.exception("poll error for job %s", job["id"])
+                finally:
+                    self.db.release_remote_poll(job["id"], self._worker_id)
+
         while not self._stop:
             try:
                 interval = self.runtime.get_int("poll_interval_seconds", 15)
-                jobs = self.db.pick_remote_jobs()
-                for job in jobs:
-                    try:
-                        await self._poll_job(job)
-                    except Exception:
-                        logger.exception("poll error for job %s", job["id"])
+                jobs = self.db.pick_remote_jobs(utcnow())
+                if jobs:
+                    await asyncio.gather(*(_poll_one(job) for job in jobs))
                 await asyncio.sleep(max(2, interval))
             except asyncio.CancelledError:
                 raise
@@ -387,8 +464,8 @@ class QueueManager:
             try:
                 await self._handle_output(
                     job["id"], remote_url=result.remote_output_url,
-                    b64=result.b64_output, actual=result.actual_settings,
-                    model=result.model or job["model"],
+                    b64=result.b64_output, raw_bytes=result.raw_output,
+                    actual=result.actual_settings, model=result.model or job["model"],
                 )
             except DownloadError as exc:
                 job2 = self.db.get_job(job["id"])

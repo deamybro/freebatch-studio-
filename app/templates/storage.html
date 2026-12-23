@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block content %}
+<header class="page-head">
+  <div>
+    <h1>Storage</h1>
+    <p class="page-subtitle">Review local project files and free up space.</p>
+  </div>
+  <button class="btn" type="button" id="refreshStorage">Refresh</button>
+</header>
+
+<div class="storage-metrics">
+  <section class="card"><h2>Tracked media</h2><strong id="storageUsed">—</strong></section>
+  <section class="card"><h2>Free disk space</h2><strong id="storageFree">—</strong></section>
+  <section class="card"><h2>Selected for deletion</h2><strong id="storageSelected">0 items</strong></section>
+</div>
+
+<p id="storageStatus" role="status" class="alert alert-info">Checking storage…</p>
+<div id="pendingCleanup" class="card" hidden>
+  <p>Some files from a previous deletion are still on disk. Close any player using those files, then retry.</p>
+  <button class="btn" type="button" id="retryStorage">Retry unfinished cleanup</button>
+</div>
+
+<section class="card" aria-labelledby="mediaHeading">
+  <h2 id="mediaHeading">Manage files</h2>
+  <p class="muted">Render cache is the smallest change. It removes intermediate renders and keeps your finished video and source media. Removing a production or editor project also removes its record.</p>
+  <div class="storage-controls">
+    <div><label for="storageFilter">Show</label><select id="storageFilter">
+      <option value="">All items</option><option value="cache">Render cache</option><option value="production">Productions</option>
+      <option value="batch">Generation batches</option><option value="editor">Video editor projects</option>
+    </select></div>
+    <div><label for="storageSearch">Find by name</label><input id="storageSearch" type="search"></div>
+  </div>
+  <div class="row-gap storage-actions">
+    <button class="btn" id="selectAllStorage" type="button" disabled>Select all removable</button>
+    <button class="btn" id="clearStorage" type="button" disabled>Clear selection</button>
+    <button class="btn btn-danger" id="reviewStorage" type="button" disabled>Review deletion</button>
+  </div>
+  <div id="storageItems" class="storage-list"></div>
+</section>
+
+<dialog id="storageDialog" aria-labelledby="storageReviewTitle">
+  <form id="storageConfirmForm">
+    <h2 id="storageReviewTitle">Permanently delete selected items?</h2>
+    <p id="storageReviewSummary"></p>
+    <ul id="storageReviewItems" class="storage-review-list"></ul>
+    <p>Back up anything you want to keep. This action cannot be undone.</p>
+    <label for="storageConfirm">Type DELETE to confirm</label>
+    <input id="storageConfirm" autocomplete="off" required pattern="DELETE">
+    <div class="row-gap storage-actions">
+      <button class="btn" type="button" id="cancelStorage">Cancel</button>
+      <button class="btn btn-danger" type="submit" id="deleteStorage" disabled>Delete selected</button>
+    </div>
+    <p id="storageDeleteError" role="alert" hidden></p>
+  </form>
+</dialog>
+{% endblock %}
+{% block scripts %}<script src="/static/js/storage.js"></script>{% endblock %}

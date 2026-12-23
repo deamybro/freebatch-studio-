@@ -1,0 +1,8 @@
+<nav class="workspace-nav" aria-label="Production workspace">
+  <a href="/productions/{{ production_id }}" {% if section == 'overview' %}aria-current="page"{% endif %}>Overview</a>
+  <a href="/productions/{{ production_id }}#story">Script</a>
+  <a href="/productions/{{ production_id }}#shots">Shots</a>
+  <a href="/productions/{{ production_id }}/voice" {% if section == 'voice' %}aria-current="page"{% endif %}>Voiceover</a>
+  <a href="/productions/{{ production_id }}/thumbnail" {% if section == 'thumbnail' %}aria-current="page"{% endif %}>Thumbnail</a>
+  <a href="/productions/{{ production_id }}#export">Export</a>
+</nav>

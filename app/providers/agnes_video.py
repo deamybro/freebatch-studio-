@@ -1,28 +1,24 @@
-"""Agnes Video V2.0 provider (asynchronous).
+"""Agnes Video 2.5 Flash provider (asynchronous).
 
-Official API (verified against wiki.agnes-ai.com/en/docs/agnes-video-v20):
+Official API (verified against wiki.agnes-ai.com/en/docs/agnes-video-25-flash):
   POST https://apihub.agnes-ai.com/v1/videos          create task
   GET  https://apihub.agnes-ai.com/agnesapi?video_id=  recommended result lookup
   - task statuses: queued | in_progress | completed | failed
-  - num_frames <= 441 and follows the 8n+1 rule
-  - on completion the MP4 URL is in metadata.url
-  - the API normalizes resolution; use size / metadata.size_mapping as the
-    source of truth (requested vs actual may differ)
+  - seconds is a string in the range 4..12
+  - Flash output is fixed to size 720P
+  - modes: text, keyframe, reference
+  - on completion the MP4 URL is in the top-level url field
 """
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import httpx
 
 from app.config import get_agnes_api_key
-from app.constants import (
-    AGNES_VIDEO_FRAME_PRESETS,
-    DURATION_PRESETS,
-    PROVIDER_AGNES_VIDEO,
-    VIDEO_RATIO_DIMENSIONS,
-)
+from app.constants import DURATION_PRESETS, PROVIDER_AGNES_VIDEO
 from app.providers.base import (
     BaseProvider,
     HealthStatus,
@@ -31,24 +27,29 @@ from app.providers.base import (
     SubmitResult,
     classify_http_error,
 )
+from app.reference_storage import (
+    ReferenceStorage, ReferenceStorageError, load_character_portraits,
+)
 
 BASE_URL = "https://apihub.agnes-ai.com"
 CREATE_ENDPOINT = "/v1/videos"
 RESULT_ENDPOINT = "/agnesapi"
-MODEL = "agnes-video-v2.0"
-DOC_URL = "https://wiki.agnes-ai.com/en/docs/agnes-video-v20"
+MODEL = "agnes-video-2.5-flash"
+DOC_URL = "https://wiki.agnes-ai.com/en/docs/agnes-video-25-flash"
 
 VALID_MIMES = {"video/mp4", "video/quicktime"}
 
 
-def clamp_frames(raw: int | None) -> int:
-    """Snap a frame count to the nearest valid 8n+1 value within [1, 441]."""
-    if raw is None:
-        return 121
-    raw = max(1, min(441, int(raw)))
-    n = round((raw - 1) / 8)
-    n = max(0, min(55, n))
-    return 8 * n + 1
+def normalize_seconds(settings: dict[str, Any]) -> int:
+    """Return an Agnes 2.5 Flash duration, preserving old queued-job data."""
+    raw = settings.get("seconds") or settings.get("duration") or "5"
+    if isinstance(raw, str):
+        raw = raw.strip().lower().removesuffix("s")
+    try:
+        seconds = round(float(raw))
+    except (TypeError, ValueError):
+        seconds = 5
+    return max(4, min(12, seconds))
 
 
 class AgnesVideoProvider(BaseProvider):
@@ -57,9 +58,11 @@ class AgnesVideoProvider(BaseProvider):
     media_types = ("video",)
     supports_async = True
 
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
+    def __init__(self, *args: Any, reference_storage: ReferenceStorage | None = None,
+                 **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self._auth_verified: bool | None = None
+        self.reference_storage = reference_storage
 
     def is_configured(self) -> bool:
         return bool(get_agnes_api_key())
@@ -76,17 +79,14 @@ class AgnesVideoProvider(BaseProvider):
             "models": [MODEL],
             "job_types": ["text_to_video", "image_to_video", "keyframes"],
             "duration_presets": DURATION_PRESETS,
-            "frame_presets": list(AGNES_VIDEO_FRAME_PRESETS),
-            "max_frames": 441,
-            "frame_rule": "8n + 1",
-            "fps_range": [1, 60],
-            "tiers": ["480p", "720p", "1080p"],
-            "ratios": list(VIDEO_RATIO_DIMENSIONS),
+            "duration_seconds": [4, 5, 6, 7, 8, 9, 10, 11, 12],
+            "tiers": ["720p"],
+            "ratios": ["21:9", "16:9", "4:3", "1:1", "3:4", "9:16"],
             "doc_url": DOC_URL,
             "asynchronous": True,
             "notes": (
-                "image_to_video and keyframes require PUBLICLY ACCESSIBLE HTTPS "
-                "image URLs. Local files cannot be sent directly."
+                "Free promotional model; fixed 720P output. Image and keyframe "
+                "modes require publicly accessible HTTPS image URLs."
             ),
         }
 
@@ -133,10 +133,11 @@ class AgnesVideoProvider(BaseProvider):
         body = {
             "model": MODEL,
             "prompt": "A brief clip of a cat stretching.",
-            "num_frames": 81,
-            "frame_rate": 24,
-            "width": 832,
-            "height": 448,
+            "seconds": "4",
+            "mode": "text",
+            "size": "720P",
+            "aspect_ratio": "16:9",
+            "n": 1,
         }
         try:
             resp = await self.client.post(
@@ -187,11 +188,18 @@ class AgnesVideoProvider(BaseProvider):
                 raise ProviderError(
                     "invalid_request", "keyframes requires keyframe_urls"
                 )
-        frames = clamp_frames(settings.get("num_frames"))
-        if frames not in AGNES_VIDEO_FRAME_PRESETS:
+        seconds = normalize_seconds(settings)
+        if not 4 <= seconds <= 12:
             raise ProviderError(
                 "invalid_request",
-                f"num_frames must follow 8n+1 within 1..441, got {frames}",
+                f"seconds must be within 4..12, got {seconds}",
+            )
+        ratio = settings.get("ratio") or "16:9"
+        if ratio not in {"21:9", "16:9", "4:3", "1:1", "3:4", "9:16"}:
+            raise ProviderError("invalid_request", f"unsupported aspect ratio: {ratio}")
+        if job_type == "keyframes" and len(settings.get("keyframe_urls") or []) > 2:
+            raise ProviderError(
+                "invalid_request", "keyframes supports at most first and last frame"
             )
 
     # -- submit ---------------------------------------------------------
@@ -200,43 +208,57 @@ class AgnesVideoProvider(BaseProvider):
         settings = job.get("requested_settings") or {}
         job_type = job.get("type", "text_to_video")
 
-        frames = clamp_frames(settings.get("num_frames"))
-        fps = int(settings.get("fps") or 24)
-        fps = max(1, min(60, fps))
+        seconds = normalize_seconds(settings)
         ratio = settings.get("ratio") or "16:9"
-        tier = settings.get("tier") or "720p"
-        width = settings.get("width")
-        height = settings.get("height")
-        if (not width or not height) and (ratio, tier) in VIDEO_RATIO_DIMENSIONS:
-            width, height = VIDEO_RATIO_DIMENSIONS[(ratio, tier)]
-
+        prompt = job.get("prompt", "")
+        negative = settings.get("negative_prompt") or job.get("negative_prompt")
+        if negative:
+            prompt = f"{prompt}\nAvoid: {negative}"
         body: dict[str, Any] = {
             "model": MODEL,
-            "prompt": job.get("prompt", ""),
-            "num_frames": frames,
-            "frame_rate": fps,
-            "width": width,
-            "height": height,
+            "prompt": prompt,
+            "seconds": str(seconds),
+            "mode": "text",
+            "size": "720P",
+            "aspect_ratio": ratio,
+            "n": 1,
         }
-        if settings.get("negative_prompt"):
-            body["negative_prompt"] = settings["negative_prompt"]
         if settings.get("seed") is not None:
             body["seed"] = int(settings["seed"])
 
-        extra: dict[str, Any] = {}
-        if job_type == "image_to_video":
-            body["image"] = settings.get("image_url")
+        if ids := settings.get("character_reference_ids"):
+            if not self.reference_storage or not self.reference_storage.configured:
+                raise ProviderError("invalid_request", "Motion character references require private R2 storage")
+            try:
+                portraits = await asyncio.to_thread(load_character_portraits, self.db, ids)
+            except ReferenceStorageError as exc:
+                raise ProviderError("invalid_request", str(exc)) from exc
+            try:
+                images = await asyncio.to_thread(
+                    lambda: [self.reference_storage.share_character_portrait(portrait).url
+                             for portrait in portraits],
+                )
+            except ReferenceStorageError as exc:
+                raise ProviderError("server", "Could not share character portraits with Agnes Video") from exc
+            body.update(mode="reference", images=images)
+        elif job_type == "image_to_video":
+            body["mode"] = "keyframe"
+            body["first_frame"] = settings.get("image_url")
         elif job_type == "keyframes":
-            extra["image"] = list(settings.get("keyframe_urls") or [])
-            extra["mode"] = "keyframes"
-            body["extra_body"] = extra
+            keyframes = list(settings.get("keyframe_urls") or [])
+            body["mode"] = "keyframe"
+            if keyframes:
+                body["first_frame"] = keyframes[0]
+            if len(keyframes) > 1:
+                body["last_frame"] = keyframes[-1]
         elif job_type == "text_to_video" and settings.get("image_url"):
-            body["image"] = settings.get("image_url")
+            body["mode"] = "keyframe"
+            body["first_frame"] = settings.get("image_url")
 
         await self._rate_acquire("agnes_video:default")
 
         self._log(job.get("id"), "submit", model=MODEL, job_type=job_type,
-                  frames=frames, fps=fps, width=width, height=height)
+                  seconds=seconds, size="720P", aspect_ratio=ratio)
         try:
             resp = await self.client.post(
                 f"{BASE_URL}{CREATE_ENDPOINT}", headers=self._headers(),
@@ -273,10 +295,10 @@ class AgnesVideoProvider(BaseProvider):
             )
 
         actual = {
-            "num_frames": frames,
-            "frame_rate": fps,
-            "width": width,
-            "height": height,
+            "seconds": seconds,
+            "size": "720P",
+            "aspect_ratio": ratio,
+            "mode": body["mode"],
             "reported_size": data.get("size"),
             "reported_seconds": data.get("seconds"),
             "status": data.get("status"),
@@ -289,7 +311,10 @@ class AgnesVideoProvider(BaseProvider):
             remote_video_id=video_id,
             actual_settings=actual,
             model=MODEL,
-            sanitized_payload=self._sanitize(body),
+            sanitized_payload=(
+                {key: value for key, value in body.items() if key != "images"}
+                if ids else self._sanitize(body)
+            ),
             sanitized_response={
                 "id": data.get("id"),
                 "task_id": data.get("task_id"),
@@ -339,27 +364,15 @@ class AgnesVideoProvider(BaseProvider):
             ) from exc
 
         status = (data.get("status") or "").lower()
-        metadata = data.get("metadata") or {}
-        size_mapping = metadata.get("size_mapping") or {}
         actual = {
             "reported_size": data.get("size"),
             "reported_seconds": data.get("seconds"),
             "progress": data.get("progress"),
-            "size_mapping": size_mapping,
-            "requested": {
-                "width": size_mapping.get("requested_width"),
-                "height": size_mapping.get("requested_height"),
-            },
-            "actual": {
-                "width": size_mapping.get("width"),
-                "height": size_mapping.get("height"),
-                "resolution": size_mapping.get("resolution"),
-                "ratio": size_mapping.get("ratio"),
-            },
+            "quality": data.get("quality"),
         }
 
         if status == "completed":
-            url = metadata.get("url") or data.get("url")
+            url = data.get("url") or (data.get("metadata") or {}).get("url")
             if not url:
                 raise ProviderError(
                     "provider_rejected",

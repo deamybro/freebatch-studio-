@@ -11,6 +11,8 @@ Official API (verified against wiki.agnes-ai.com/en/docs/agnes-image-21-flash):
 
 from __future__ import annotations
 
+import asyncio
+import base64
 from typing import Any
 
 import httpx
@@ -30,6 +32,7 @@ from app.providers.base import (
     SubmitResult,
     classify_http_error,
 )
+from app.reference_storage import ReferenceStorageError, load_character_portraits
 
 BASE_URL = "https://apihub.agnes-ai.com"
 ENDPOINT = "/v1/images/generations"
@@ -168,8 +171,8 @@ class AgnesImageProvider(BaseProvider):
             raise ProviderError("invalid_request", "prompt is required")
         settings = job.get("requested_settings") or {}
         job_type = job.get("type", "text_to_image")
-        if job_type in ("image_to_image", "multi_image"):
-            images = settings.get("image_urls") or []
+        if settings.get("character_reference_ids") or job_type in ("image_to_image", "multi_image"):
+            images = settings.get("character_reference_ids") or settings.get("image_urls")
             if not images:
                 raise ProviderError(
                     "invalid_request",
@@ -204,8 +207,15 @@ class AgnesImageProvider(BaseProvider):
         body["ratio"] = ratio
 
         images: list[str] = list(settings.get("image_urls") or [])
+        if ids := settings.get("character_reference_ids"):
+            try:
+                portraits = await asyncio.to_thread(load_character_portraits, self.db, ids)
+            except ReferenceStorageError as exc:
+                raise ProviderError("invalid_request", str(exc)) from exc
+            images = ["data:image/jpeg;base64," + base64.b64encode(portrait).decode("ascii")
+                      for portrait in portraits]
         extra: dict[str, Any] = {}
-        if job_type in ("image_to_image", "multi_image") and images:
+        if images and (ids or job_type in ("image_to_image", "multi_image")):
             extra["image"] = images
         if output_format == "b64_json" and not images:
             # Docs: text-to-image base64 uses top-level return_base64.
@@ -277,7 +287,10 @@ class AgnesImageProvider(BaseProvider):
             b64_output=b64,
             actual_settings=actual,
             model=MODEL,
-            sanitized_payload=self._sanitize(body),
+            sanitized_payload=(
+                {"model": MODEL, "size": size, "ratio": ratio, "reference_count": len(images)}
+                if ids else self._sanitize(body)
+            ),
             sanitized_response={"created": data.get("created")},
         )
 

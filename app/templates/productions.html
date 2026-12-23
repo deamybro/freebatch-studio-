@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-head studio-hero">
+  <div>
+    <span class="eyebrow">Library</span>
+    <h1>Productions</h1>
+    <p class="page-subtitle">Write, voice, illustrate, and assemble finished videos in one studio.</p>
+  </div>
+  <div class="row-gap">
+    <a class="btn" href="/series">Series library</a>
+    <a class="btn btn-primary" href="/productions/new">New production</a>
+  </div>
+</div>
+<div id="productionsEmpty" class="empty-state" hidden>
+  <div class="empty-icon" aria-hidden="true">
+    <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2.5"></rect><path d="m10 9.5 5 2.5-5 2.5V9.5Z"></path></svg>
+  </div>
+  <h2>Create your first production</h2>
+  <p>Turn a script, prompt, or story arc into illustrated scenes, voiceover, and captions automatically.</p>
+  <a class="btn btn-primary" href="/productions/new">Start planning</a>
+</div>
+<div id="productionsList" class="production-grid"></div>
+{% endblock %}
+{% block scripts %}<script src="/static/js/productions.js?v=20261218-peakui"></script>{% endblock %}

@@ -1,0 +1,246 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <span class="eyebrow">Pre-production</span>
+    <h1>{% if series %}New episode · {{ series.name }}{% else %}New production{% endif %}</h1>
+    <p class="page-subtitle">Create standalone images, a narrated film made from stills, or a narrated film made from motion clips.</p>
+  </div>
+  <a class="btn" href="{{ '/series/' ~ series.id if series else '/productions' }}">{{ 'Back to series' if series else 'Back to productions' }}</a>
+</div>
+
+<details class="card character-library"{% if series %} hidden{% endif %}>
+  <summary>Save a character portrait</summary>
+  <form id="characterForm">
+    <p class="muted">Save one clear portrait under each character’s name. Use those names in future briefs or shot prompts to reuse their portraits.</p>
+    <div class="field-grid two">
+      <div><label for="characterName">Character name</label><input id="characterName" name="name" required maxlength="80"></div>
+      <div><label for="characterFile">Portrait (JPEG, PNG, or WebP)</label><input id="characterFile" name="file" type="file" required accept="image/jpeg,image/png,image/webp"></div>
+    </div>
+    <label for="characterAppearance">Appearance details (optional)</label>
+    <input id="characterAppearance" name="appearance" maxlength="400" placeholder="Gold eyes, silver ear cuff, weathered green coat">
+    <div class="form-actions"><span id="characterStatus" class="muted" role="status"></span><button class="btn" type="submit">Save portrait</button></div>
+  </form>
+</details>
+
+<section class="card auto-production-card">
+  <div class="section-head">
+    <div><h2>What are you making?</h2></div>
+    <span id="autoReadiness" class="badge badge-ok">Image generation ready</span>
+  </div>
+  <form id="autoProductionForm" class="playground-grid" data-google-ready="{{ 'true' if google_ai_configured else 'false' }}" data-image-ready="{{ 'true' if image_generation_ready else 'false' }}" data-series-id="{{ series.id if series else '' }}">
+    <div class="playground-main">
+      <div class="playground-block">
+        <label for="autoIdea">Describe what you want</label>
+        <textarea id="autoIdea" rows="6" maxlength="10000" placeholder="Example: A hopeful cinematic scene in a drought-stricken African city where the final seed brings back the rain."></textarea>
+      </div>
+      <div class="playground-block" data-video-only hidden>
+        <label for="autoVisualStyle">Visual style (optional)</label>
+        <input id="autoVisualStyle" maxlength="500" placeholder="Manhwa, photorealistic, or 2D cartoon">
+        <p class="muted field-note">Leave blank to follow the script. In Fit to script, use <code>IMAGE PROMPT:</code> for a supplied prompt and <code>NARRATOR:</code> for the spoken lines.</p>
+      </div>
+      <details class="character-selector" id="autoCharacterSelector">
+        <summary>Character references (optional)</summary>
+        <p class="muted">Studio matches saved names in your brief, script, or image prompt. You can also select characters here to lock portrait identity.</p>
+        <div id="autoCharacters" class="character-options" role="group" aria-label="Production cast"></div>
+        <p id="motionReferenceNote" class="muted" hidden>Motion references require private R2 storage. Narrated still images can use these portraits directly.</p>
+      </details>
+      <div class="playground-block" data-video-only hidden>
+        <div class="field-label-row">
+          <label for="autoScript">Script and image prompts (optional)</label>
+          <span id="autoScriptCount" class="muted"></span>
+        </div>
+        <textarea id="autoScript" rows="13" data-max-chars="{{ max_production_source_chars|default(50000) }}" aria-describedby="autoScriptCount" placeholder="Paste your script and IMAGE PROMPT sections here. Leave blank to start from an idea."></textarea>
+        <div class="inline-action-row">
+          <button id="checkAutoScript" type="button" class="btn btn-small" disabled>Check script length</button>
+          <p id="autoScriptCheckResult" class="muted" role="status" hidden></p>
+        </div>
+      </div>
+    </div>
+
+    <aside class="playground-inspector" aria-label="Studio settings">
+      <div class="inspector-section">
+        <div class="inspector-title">Format &amp; output</div>
+        <div class="playground-block">
+          <label for="autoOutput">Output</label>
+          <select id="autoOutput">{% if not series %}<option value="image">Standalone images</option>{% endif %}<option value="explainer">Animated stickman explainer (30 fps data &amp; charts)</option><option value="stills">Narrated video from still images</option><option value="motion">Narrated video from motion clips</option></select>
+        </div>
+        <div class="field-grid two">
+          <div data-image-only><label for="autoImageCount">Variations</label><select id="autoImageCount"><option value="1">1 image</option><option value="2">2 variations</option><option value="4">4 variations</option></select></div>
+          <div data-image-only><label for="autoImageQuality">Image quality</label><select id="autoImageQuality"><option>1K</option><option>2K</option></select></div>
+          <div data-video-only hidden>
+            <label for="autoDuration">Length</label>
+            <select id="autoDuration" aria-describedby="autoLengthHelp">
+              <option value="fit" disabled>Fit to script</option>
+              <option value="10">10 seconds</option><option value="20">20 seconds</option>
+              <option value="30" selected>30 seconds</option><option value="60">60 seconds</option>
+              <option value="90">90 seconds</option><option value="custom">Custom length</option>
+            </select>
+            <div id="autoCustomLength" hidden>
+              <label for="autoCustomSeconds">Seconds (10–600)</label>
+              <input id="autoCustomSeconds" type="number" min="10" max="600" step="1" value="120" disabled>
+            </div>
+          </div>
+          <div><label for="autoRatio">Aspect ratio</label><select id="autoRatio"><option>16:9</option><option>9:16</option><option>1:1</option></select></div>
+          <div data-video-only hidden><label for="autoResolution">Resolution</label><select id="autoResolution"><option>1080p</option><option>720p</option></select></div>
+          <div data-video-only hidden><label for="autoLanguage">Language</label><input id="autoLanguage" value="en" maxlength="20"></div>
+        </div>
+        <p id="autoLengthHelp" class="muted field-note" data-video-only hidden>Choose a target length or paste a script to plan around its spoken lines.</p>
+      </div>
+
+      <div class="inspector-section" data-video-only hidden>
+        <div class="inspector-title">Voice, pacing &amp; framing</div>
+        {% if kokoro_voices %}
+        <div data-video-only hidden>
+          <label for="autoVoice">Narrator voice (optional)</label>
+          <select id="autoVoice">
+            <option value="">Default narrator</option>
+            {% for prefix, region in [('a', 'American English'), ('b', 'British English')] %}
+            <optgroup label="{{ region }} · Kokoro (local)">
+              {% for voice in kokoro_voices if voice.startswith(prefix) %}
+              <option value="kokoro:{{ voice }}">{{ voice[3:]|title }} · {{ 'female' if voice[1] == 'f' else 'male' }}</option>
+              {% endfor %}
+            </optgroup>
+            {% endfor %}
+          </select>
+        </div>
+        {% endif %}
+        <div data-explainer-hide>
+          <label for="autoEditStyle">Editing style</label>
+          <select id="autoEditStyle" aria-describedby="autoEditHelp">
+            <option value="auto">Match the video automatically</option>
+            <option value="cinematic">Cinematic story</option>
+            <option value="explainer">Explainer or tutorial</option>
+            <option value="energetic">Fast and energetic</option>
+            <option value="atmospheric">Slow and atmospheric</option>
+          </select>
+          <p id="autoEditHelp" class="muted field-note">Guides pacing and when to use cuts, fades, or slides.</p>
+        </div>
+        <div data-explainer-hide>
+          <label for="autoStylePreset">Visual style preset</label>
+          <select id="autoStylePreset" aria-describedby="autoStylePresetHelp">
+            <option value="auto">Auto (from prompt)</option>
+            <option value="anime_story">Original Illustrated Series (Anime / Manhwa)</option>
+            <option value="cartoon_explainer">2D cartoon / stick-figure explainer</option>
+            <option value="panel_scroll">Motion Comic / Illustrated Panels (framed cards)</option>
+            <option value="editorial_doc">Editorial / Fact-Checked Essay (Vox-style)</option>
+            <option value="atmospheric_doc">Atmospheric Mystery / Documentary (LEMMiNO-style)</option>
+            <option value="shorts_viral">Vertical 9:16 High-Retention Short</option>
+          </select>
+          <p id="autoStylePresetHelp" class="muted field-note">Locks hook openings, Character Bible art consistency, and style cues.</p>
+        </div>
+        <div data-explainer-hide>
+          <label for="autoFramingMode">Card framing</label>
+          <select id="autoFramingMode" aria-describedby="autoFramingHelp">
+            <option value="auto">Auto (frame vertical panels, fill widescreen)</option>
+            <option value="full_frame">Full frame (fill canvas)</option>
+            <option value="framed_card">Blurred backdrop + crisp centered card</option>
+          </select>
+          <p id="autoFramingHelp" class="muted field-note">Keeps tall comic or manga panels uncropped over a soft darkened background.</p>
+        </div>
+        <div class="field-grid two">
+          <div data-explainer-hide>
+            <label for="autoCaptionStyle">Caption style</label>
+            <select id="autoCaptionStyle">
+              <option value="cinematic" selected>Cinematic (sentence case)</option>
+              <option value="anime_accent">Anime (caps + gold)</option>
+              <option value="shorts_clean">Shorts clean (9:16 safe)</option>
+              <option value="bold_karaoke">Shorts karaoke (active word)</option>
+            </select>
+          </div>
+          <div>
+            <label for="autoMusicStyle">Auto music bed</label>
+            <select id="autoMusicStyle">
+              <option value="auto" selected>Auto (match preset)</option>
+              <option value="drama">Cinematic drama pad</option>
+              <option value="explainer">Warm lo-fi explainer</option>
+              <option value="tension">Dark suspense pulse</option>
+              <option value="mystery">Obsidian mystery synth</option>
+              <option value="none">None (voice + SFX only)</option>
+            </select>
+          </div>
+        </div>
+        <div class="toggle-stack">
+          <div data-video-only data-explainer-hide hidden><label class="check-row"><input id="autoSnappyPacing" type="checkbox" checked aria-describedby="autoSnappyHint"><span><strong>Snappy ~2.5s cuts</strong><small id="autoSnappyHint" class="muted">Splits pasted scripts into tight 6–11 word illustrated beats.</small></span></label></div>
+          <div data-video-only data-explainer-hide hidden><label class="check-row"><input id="autoBurnCaptions" type="checkbox" checked aria-describedby="autoCaptionsHint"><span><strong>Word-highlighted captions</strong><small id="autoCaptionsHint" class="muted">Crisp white subtitles with active-word speaker highlight.</small></span></label></div>
+          <div data-video-only hidden><label class="check-row"><input id="autoSfxEnabled" type="checkbox" checked aria-describedby="autoSfxHint"><span><strong>Auto sound effects</strong><small id="autoSfxHint" class="muted">Layers subtle impact hits, whooshes, risers, and cut ticks.</small></span></label></div>
+          <div data-video-only hidden><label class="check-row"><input id="autoFactCheck" type="checkbox" checked aria-describedby="autoFactCheckHint"><span><strong>Auto fact-check &amp; cite sources</strong><small id="autoFactCheckHint" class="muted">Audits dates, numbers, and claims via Gemini Search grounding and exports <code>sources.txt</code>.</small></span></label></div>
+          <div data-video-only data-explainer-hide hidden><label class="check-row"><input id="autoMultiVoice" type="checkbox" checked aria-describedby="autoMultiVoiceHint"><span><strong>Distinct character voices</strong><small id="autoMultiVoiceHint" class="muted">Switches voices automatically on <code>NAME:</code> dialogue turns.</small></span></label></div>
+        </div>
+      </div>
+
+      <div class="inspector-section inspector-launch">
+        <div class="inspector-title">Engine</div>
+        <div data-explainer-hide>
+          <label for="autoMediaProvider">Visual generator</label>
+          <select id="autoMediaProvider" aria-describedby="autoMediaProviderHelp">
+            <option value="auto">Auto (best configured + automatic fallback)</option>
+            <option value="agnes_image" data-media="image">Agnes Image</option>
+            <option value="cloudflare_image" data-media="image">Cloudflare Workers AI (FLUX.1 / FLUX.2)</option>
+            <option value="pollinations_image" data-media="image">Pollinations Image (Flux / Z-Image)</option>
+            <option value="nvidia_image" data-media="image">NVIDIA NIM Image (FLUX.2 / FLUX.3)</option>
+            <option value="ai_horde" data-media="image">AI Horde (community free)</option>
+            <option value="agnes_video" data-media="video">Agnes Video</option>
+            <option value="pollinations_video" data-media="video">Pollinations Video (Wan / Seedance)</option>
+            <option value="nvidia_video" data-media="video">NVIDIA NIM Video (Cosmos / SVD)</option>
+          </select>
+          <p id="autoMediaProviderHelp" class="muted field-note">Uses healthy configured keys and fails over automatically if any quota hits.</p>
+        </div>
+        <div data-video-only hidden><label class="check-row"><input id="autoStart" type="checkbox" checked aria-describedby="autoStartHint"><span><strong>Generate &amp; assemble automatically</strong><small id="autoStartHint" class="muted">Uncheck to review script or record voice first.</small></span></label></div>
+        <div id="autoProductionError" class="alert alert-danger" hidden></div>
+        <button id="createFullVideo" class="btn btn-primary btn-block" type="submit">Create image</button>
+        <p id="autoModeHelp" class="muted field-note">Generates free visuals using your primary provider with automatic fallback.</p>
+      </div>
+    </aside>
+  </form>
+</section>
+
+<details class="manual-production">
+  <summary>Advanced: build the production plan manually</summary>
+
+<form id="productionForm" class="production-form">
+  <section class="card form-section">
+    <div class="section-number">01</div>
+    <div class="section-content">
+      <h2>Creative brief</h2>
+      <div class="field-grid two">
+        <div><label for="title">Production title</label><input id="title" required maxlength="160" placeholder="The future of coastal cities"></div>
+        <div><label for="language">Language</label><input id="language" value="en" maxlength="20"></div>
+      </div>
+      <label for="brief">Audience, purpose and tone</label>
+      <textarea id="brief" rows="4" maxlength="10000" placeholder="Who this is for, what they should feel, and what the film must achieve."></textarea>
+      <label for="script">Locked narration script</label>
+      <textarea id="script" rows="9" maxlength="50000" placeholder="Paste the reviewed narration script here."></textarea>
+      <p class="muted">Use the Script and image prompts box above for a script with visual directions.</p>
+    </div>
+  </section>
+
+  <section class="card form-section">
+    <div class="section-number">02</div>
+    <div class="section-content">
+      <h2>Delivery format</h2>
+      <label for="manualVisualsMode">Video visuals</label>
+      <select id="manualVisualsMode"><option value="stills">Still images</option><option value="motion" selected>Generated motion clips</option></select>
+      <div class="field-grid four">
+        <div><label for="ratio">Aspect ratio</label><select id="ratio"><option>16:9</option><option>9:16</option><option>1:1</option></select></div>
+        <div><label for="resolution">Resolution</label><select id="resolution"><option>1080p</option><option>720p</option></select></div>
+        <div><label for="fps">Frame rate</label><select id="fps"><option value="24">24 fps</option><option value="25">25 fps</option><option value="30">30 fps</option></select></div>
+        <div><label for="voice">Voice preset</label><input id="voice" maxlength="100" placeholder="Choose later"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="card form-section">
+    <div class="section-number">03</div>
+    <div class="section-content">
+      <div class="section-head"><div><h2>Scene plan</h2><p class="muted">Each scene needs visual coverage, narration and intentional timing.</p></div><button id="addScene" type="button" class="btn">Add scene</button></div>
+      <div id="sceneList" class="scene-editor-list"></div>
+    </div>
+  </section>
+
+  <div id="formError" class="alert alert-danger" hidden></div>
+  <div class="form-actions"><span id="durationSummary" class="muted"></span><button id="createProduction" class="btn btn-primary" type="submit">Create production</button></div>
+</form>
+</details>
+{% endblock %}
+{% block scripts %}<script src="/static/js/new_production.js?v=20261223-ui2"></script>{% endblock %}

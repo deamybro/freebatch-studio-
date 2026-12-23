@@ -4,6 +4,10 @@ from __future__ import annotations
 
 from enum import Enum
 
+MAX_SCENE_CHARACTERS = 5
+MAX_PRODUCTION_SOURCE_CHARS = 250_000
+MAX_PRODUCTION_SCENES = 500
+
 
 # ---------------------------------------------------------------------------
 # Job / batch states
@@ -44,6 +48,11 @@ TERMINAL_JOB_STATES = {"completed", "failed", "cancelled"}
 PROVIDER_AGNES_IMAGE = "agnes_image"
 PROVIDER_AGNES_VIDEO = "agnes_video"
 PROVIDER_AI_HORDE = "ai_horde"
+PROVIDER_CLOUDFLARE_IMAGE = "cloudflare_image"
+PROVIDER_POLLINATIONS_IMAGE = "pollinations_image"
+PROVIDER_POLLINATIONS_VIDEO = "pollinations_video"
+PROVIDER_NVIDIA_IMAGE = "nvidia_image"
+PROVIDER_NVIDIA_VIDEO = "nvidia_video"
 PROVIDER_WANGP = "wangp"
 PROVIDER_COMFYUI = "comfyui"
 
@@ -51,6 +60,11 @@ PROVIDER_NAMES = {
     PROVIDER_AGNES_IMAGE: "Agnes Image",
     PROVIDER_AGNES_VIDEO: "Agnes Video",
     PROVIDER_AI_HORDE: "AI Horde",
+    PROVIDER_CLOUDFLARE_IMAGE: "Cloudflare Workers AI",
+    PROVIDER_POLLINATIONS_IMAGE: "Pollinations Image",
+    PROVIDER_POLLINATIONS_VIDEO: "Pollinations Video",
+    PROVIDER_NVIDIA_IMAGE: "NVIDIA NIM Image",
+    PROVIDER_NVIDIA_VIDEO: "NVIDIA NIM Video",
     PROVIDER_WANGP: "WanGP",
     PROVIDER_COMFYUI: "ComfyUI",
 }
@@ -98,15 +112,14 @@ AGNES_IMAGE_DIMENSIONS = {
 }
 
 # ---------------------------------------------------------------------------
-# Agnes Video presets (num_frames, fps) - 8n+1 rule, max 441
+# Agnes Video 2.5 Flash durations. The provider accepts 4..12 seconds.
 # ---------------------------------------------------------------------------
-AGNES_VIDEO_FRAME_PRESETS = (81, 121, 161, 201, 241, 281, 321, 361, 401, 441)
-
 DURATION_PRESETS = {
-    "3s": 81,
-    "5s": 121,
-    "10s": 241,
-    "18s": 441,
+    "4s": 4,
+    "5s": 5,
+    "8s": 8,
+    "10s": 10,
+    "12s": 12,
 }
 
 VIDEO_RATIO_DIMENSIONS = {
@@ -143,3 +156,30 @@ HORDE_RATIO_DIMENSIONS = {
 }
 
 HORDE_ANONYMOUS_KEY = "0000000000"
+
+# ---------------------------------------------------------------------------
+# Cloudflare Workers AI & Pollinations dimension presets
+# ---------------------------------------------------------------------------
+CLOUDFLARE_RATIO_DIMENSIONS = {
+    "1:1": (1024, 1024),
+    "3:4": (768, 1024),
+    "4:3": (1024, 768),
+    "16:9": (1280, 720),
+    "9:16": (720, 1280),
+    "2:3": (768, 1152),
+    "3:2": (1152, 768),
+    "21:9": (1344, 576),
+}
+
+POLLINATIONS_RATIO_DIMENSIONS = CLOUDFLARE_RATIO_DIMENSIONS
+
+NVIDIA_RATIO_DIMENSIONS = {
+    "1:1": (1024, 1024),
+    "3:4": (768, 1024),
+    "4:3": (1024, 768),
+    "16:9": (1344, 768),
+    "9:16": (768, 1344),
+    "2:3": (768, 1152),
+    "3:2": (1152, 768),
+    "21:9": (1344, 576),
+}

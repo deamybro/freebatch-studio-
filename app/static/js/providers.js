@@ -6,7 +6,7 @@
     try {
       const d = await FB.api('/api/providers');
       banner.innerHTML = '';
-      if (d.pricing_warning) {
+      if (d.pricing_warning && !document.getElementById('staleBanner')) {
         banner.appendChild(FB.el('div', { class: 'alert alert-warn' }, '⚠ ' + d.pricing_warning));
       }
       grid.innerHTML = '';
@@ -74,7 +74,12 @@
       catch (e) { alert(e.message); }
     };
     actions.appendChild(healthBtn);
-    if (p.name === 'agnes_image' || p.name === 'agnes_video') {
+    if (
+      p.name === 'agnes_image' || p.name === 'agnes_video' ||
+      p.name === 'cloudflare_image' || p.name === 'pollinations_image' ||
+      p.name === 'pollinations_video' || p.name === 'nvidia_image' ||
+      p.name === 'nvidia_video'
+    ) {
       const verifyBtn = FB.el('button', { class: 'btn btn-small btn-primary' }, 'Verify key (1 free gen)');
       verifyBtn.onclick = async () => {
         if (!confirm('This runs ONE minimal free generation to verify the API key. Continue?')) return;
@@ -90,13 +95,13 @@
       };
       actions.appendChild(verifyBtn);
     }
-    if (p.name === 'ai_horde') {
+    if (p.name === 'ai_horde' || p.name === 'pollinations_image' || p.name === 'pollinations_video') {
       const modelsBtn = FB.el('button', { class: 'btn btn-small' }, 'Fetch active models');
       modelsBtn.onclick = async () => {
         try {
-          const m = await FB.api('/api/providers/ai_horde/models');
+          const m = await FB.api('/api/providers/' + p.name + '/models');
           alert('Active models (' + m.models.length + '):\n' +
-            m.models.slice(0, 40).map((x) => x.name + ' (workers ' + x.workers + ')').join('\n'));
+            m.models.slice(0, 40).map((x) => x.workers ? x.name + ' (workers ' + x.workers + ')' : x.name).join('\n'));
         } catch (e) { alert('Could not fetch models: ' + e.message); }
       };
       actions.appendChild(modelsBtn);

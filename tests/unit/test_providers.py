@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import json
 
 import httpx
 import pytest
@@ -20,7 +21,7 @@ from app.providers.agnes_video import (
     CREATE_ENDPOINT,
     RESULT_ENDPOINT,
     AgnesVideoProvider,
-    clamp_frames,
+    normalize_seconds,
 )
 from app.providers.ai_horde import BASE_URL as HORDE_BASE
 from app.providers.ai_horde import AIHordeProvider
@@ -78,20 +79,19 @@ def _video_job(**overrides):
         "prompt": "a cat walking",
         "provider": "agnes_video",
         "model": None,
-        "requested_settings": {"num_frames": 121, "fps": 24, "duration": "5s"},
+        "requested_settings": {"seconds": 5, "duration": "5s", "ratio": "16:9"},
     }
     job.update(overrides)
     return job
 
 
-class TestClampFrames:
-    def test_snap_to_8n1(self):
-        assert clamp_frames(None) == 121
-        assert clamp_frames(80) == 81
-        assert clamp_frames(100) == 97 or clamp_frames(100) in (97, 105)
-        assert clamp_frames(500) == 441
-        assert clamp_frames(0) == 1
-        assert clamp_frames(81) == 81
+class TestNormalizeSeconds:
+    def test_accepts_current_and_legacy_duration_values(self):
+        assert normalize_seconds({}) == 5
+        assert normalize_seconds({"seconds": 8}) == 8
+        assert normalize_seconds({"duration": "10s"}) == 10
+        assert normalize_seconds({"duration": "3s"}) == 4
+        assert normalize_seconds({"duration": "18s"}) == 12
 
 
 class TestAgnesImageProvider:
@@ -177,6 +177,26 @@ class TestAgnesImageProvider:
         assert res.b64_output == payload
 
     @respx.mock
+    async def test_submit_embeds_saved_portraits_in_order(self, agnes_settings, db):
+        amara = db.create_character_reference("Amara", "", b"amara")
+        kofi = db.create_character_reference("Kofi", "", b"kofi")
+        route = respx.post(f"{AGNES_BASE}{AGNES_ENDPOINT}").mock(
+            return_value=httpx.Response(200, json={"data": [{"url": "https://cdn/x.png"}]}),
+        )
+        async with httpx.AsyncClient() as client:
+            provider = AgnesImageProvider(client, agnes_settings, _rl(), db)
+            result = await provider.submit(_image_job(
+                type="multi_image",
+                requested_settings={"character_reference_ids": [amara["id"], kofi["id"]]},
+            ))
+        body = json.loads(route.calls.last.request.content)
+        assert body["extra_body"]["image"] == [
+            "data:image/jpeg;base64," + base64.b64encode(name).decode()
+            for name in (b"amara", b"kofi")
+        ]
+        assert "extra_body" not in result.sanitized_payload
+
+    @respx.mock
     async def test_submit_429_retryable(self, agnes_settings, db):
         respx.post(f"{AGNES_BASE}{AGNES_ENDPOINT}").mock(
             return_value=httpx.Response(429, headers={"retry-after": "5"}, text="slow down")
@@ -251,11 +271,45 @@ class TestAgnesImageProvider:
 
 class TestAgnesVideoProvider:
     @respx.mock
+    async def test_submit_with_signed_character_references(self, agnes_settings, db):
+        from app.reference_storage import StoredReference
+
+        class Storage:
+            configured = True
+
+            def share_character_portrait(self, data):
+                return StoredReference("https://cdn.example/" + data.decode(), 86400)
+
+        first = db.create_character_reference("Amara", "", b"amara.jpg")
+        second = db.create_character_reference("Kofi", "", b"kofi.jpg")
+        route = respx.post(f"{AGNES_BASE}{CREATE_ENDPOINT}").mock(
+            return_value=httpx.Response(200, json={"video_id": "vid-1", "status": "queued"}),
+        )
+        async with httpx.AsyncClient() as client:
+            provider = AgnesVideoProvider(
+                client, agnes_settings, _rl(), db, reference_storage=Storage(),
+            )
+            result = await provider.submit(_video_job(
+                prompt="Amara follows Kofi. Amara is <Picture 1> and Kofi is <Picture 2>.",
+                requested_settings={"character_reference_ids": [first["id"], second["id"]]},
+            ))
+        body = json.loads(route.calls.last.request.content)
+        assert body["mode"] == "reference"
+        assert body["images"] == ["https://cdn.example/amara.jpg", "https://cdn.example/kofi.jpg"]
+        assert "images" not in result.sanitized_payload
+
+    @respx.mock
     async def test_submit_queued_remote(self, agnes_settings, db):
-        respx.post(f"{AGNES_BASE}{CREATE_ENDPOINT}").mock(
-            return_value=httpx.Response(200, json={
+        captured = {}
+
+        def handler(request):
+            captured.update(__import__("json").loads(request.content))
+            return httpx.Response(200, json={
                 "video_id": "vid-1", "task_id": "task-1", "status": "queued",
             })
+
+        respx.post(f"{AGNES_BASE}{CREATE_ENDPOINT}").mock(
+            side_effect=handler
         )
         p = _mk_provider(AgnesVideoProvider, httpx.AsyncClient(),
                          agnes_settings, None, db)
@@ -263,6 +317,15 @@ class TestAgnesVideoProvider:
         assert res.status == "queued_remote"
         assert res.remote_video_id == "vid-1"
         assert res.remote_task_id == "task-1"
+        assert captured == {
+            "model": "agnes-video-2.5-flash",
+            "prompt": "a cat walking",
+            "seconds": "5",
+            "mode": "text",
+            "size": "720P",
+            "aspect_ratio": "16:9",
+            "n": 1,
+        }
 
     async def test_validate_i2v_requires_url(self, agnes_settings):
         p = _mk_provider(AgnesVideoProvider, httpx.AsyncClient(),
@@ -276,21 +339,21 @@ class TestAgnesVideoProvider:
         with pytest.raises(ProviderError):
             await p.validate_job(_video_job(type="keyframes", requested_settings={}))
 
-    async def test_validate_bad_frames(self, agnes_settings):
+    async def test_validate_too_many_keyframes(self, agnes_settings):
         p = _mk_provider(AgnesVideoProvider, httpx.AsyncClient(),
                          agnes_settings, None, None)
         with pytest.raises(ProviderError):
-            await p.validate_job(_video_job(requested_settings={"num_frames": 100}))
+            await p.validate_job(_video_job(
+                type="keyframes",
+                requested_settings={"keyframe_urls": ["https://x/1", "https://x/2", "https://x/3"]},
+            ))
 
     @respx.mock
     async def test_poll_completed(self, agnes_settings, db):
         respx.get(f"{AGNES_BASE}{RESULT_ENDPOINT}").mock(
             return_value=httpx.Response(200, json={
                 "status": "completed",
-                "metadata": {
-                    "url": "https://cdn/vid.mp4",
-                    "size_mapping": {"width": 1152, "height": 640},
-                },
+                "url": "https://cdn/vid.mp4", "size": "720P", "seconds": "5",
             })
         )
         p = _mk_provider(AgnesVideoProvider, httpx.AsyncClient(),

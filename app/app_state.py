@@ -10,9 +10,14 @@ import httpx
 from app.config import Settings, get_settings
 from app.database import Database
 from app.logging_setup import setup_logging
+from app.google_ai import GoogleAIClient
+from app.local_narrator import KokoroNarrator
+from app.media_toolchain import MediaToolchain
+from app.production_manager import ProductionManager
 from app.providers.registry import build_providers, seed_metadata
 from app.queue_manager import QueueManager
 from app.rate_limiter import RateLimiter
+from app.reference_storage import ReferenceStorage
 from app.runtime import RuntimeConfig
 from app.security import CsrfProtector
 
@@ -35,8 +40,25 @@ class AppState:
         self.client: httpx.AsyncClient | None = None
         self.providers: dict[str, Any] = {}
         self.queue: QueueManager | None = None
+        self.production_manager: ProductionManager | None = None
         self.csrf = CsrfProtector(self.db)
         self.health_cache: dict[str, tuple[float, Any]] = {}
+        self.google_ai = GoogleAIClient(
+            self.settings.google_api_key, self.settings.google_planning_model,
+            self.settings.google_tts_model, self.settings.google_tts_voice,
+            planning_fallback_model=self.settings.google_planning_fallback_model,
+            tts_fallback_model=self.settings.google_tts_fallback_model,
+        )
+        self.media = MediaToolchain(
+            ffmpeg=self.settings.ffmpeg_path,
+            ffprobe=self.settings.ffprobe_path,
+            piper=self.settings.piper_path,
+            piper_model=self.settings.piper_model_path,
+            timeout_seconds=self.settings.render_timeout_seconds,
+            google_ai=self.google_ai,
+            kokoro=KokoroNarrator(self.settings.data_dir_path() / "kokoro-preview"),
+        )
+        self.reference_storage = ReferenceStorage(self.settings)
         self._started = False
 
     # -- lifecycle --------------------------------------------------------
@@ -48,19 +70,31 @@ class AppState:
             follow_redirects=True,
             limits=httpx.Limits(max_connections=6, max_keepalive_connections=2),
         )
+        self.google_ai.client = self.client
         self.providers = build_providers(
             self.settings, self.client, self.rate_limiter, self.db,
+            reference_storage=self.reference_storage,
         )
         self.queue = QueueManager(
             self.db, self.runtime, self.rate_limiter, self.providers, self.client,
         )
         self.queue.reconcile_on_startup()
         self.queue.start()
+        self.production_manager = ProductionManager(
+            self.db, self.runtime, self.media,
+            self.settings.production_output_dir_path(),
+        )
+        reconciled = self.db.reconcile_production_tasks()
+        if reconciled:
+            logger.info("requeued %d interrupted production tasks", reconciled)
+        self.production_manager.start()
         self._started = True
         logger.info("FreeBatch Studio started (free_only=%s)",
                     self.runtime.get_bool("free_only_mode", True))
 
     async def shutdown(self) -> None:
+        if self.production_manager:
+            await self.production_manager.stop()
         if self.queue:
             await self.queue.stop()
         if self.client:

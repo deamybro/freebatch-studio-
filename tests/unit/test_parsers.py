@@ -104,18 +104,18 @@ class TestParseCsvVideo:
         jobs, errors = parse_csv("prompt\nclip\n", "video", {})
         assert jobs[0]["type"] == "text_to_video"
         assert jobs[0]["provider"] == "agnes_video"
-        assert jobs[0]["requested_settings"]["num_frames"] == 121  # 5s
+        assert jobs[0]["requested_settings"]["seconds"] == 5
         assert jobs[0]["requested_settings"]["fps"] == 24
         assert errors == []
 
     def test_duration_preset(self):
         jobs, errors = parse_csv("prompt,duration\np,10s\n", "video", {})
-        assert jobs[0]["requested_settings"]["num_frames"] == 241
+        assert jobs[0]["requested_settings"]["seconds"] == 10
         assert errors == []
 
     def test_bad_duration(self):
         jobs, errors = parse_csv("prompt,duration\np,99s\n", "video", {})
-        assert jobs[0]["requested_settings"]["num_frames"] == 121
+        assert jobs[0]["requested_settings"]["seconds"] == 5
         assert len(errors) == 1
 
     def test_keyframes_requires_urls(self):

@@ -173,7 +173,8 @@ def parse_csv(
                 )
                 duration = "5s"
             settings["duration"] = duration
-            settings["num_frames"] = DURATION_PRESETS[duration]
+            settings["seconds"] = DURATION_PRESETS[duration]
+            settings.pop("num_frames", None)
 
             fps = _coerce_int(row.get("fps"), "fps")
             if fps is None:

@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block content %}
+<div id="productionPage" data-production-id="{{ production_id }}">
+  <div class="page-head">
+    <div>
+      {% if series %}<a class="workspace-back" href="/series/{{ series.id }}">{{ series.name }}</a>{% else %}<a class="workspace-back" href="/productions">Productions</a>{% endif %}
+      <h1 id="productionTitle">{{ production.title }}</h1>
+      <p id="productionMeta" class="page-subtitle"></p>
+    </div>
+    <div class="row-gap">
+      <button id="approveScript" class="btn" hidden>Approve script</button>
+      <button id="startProduction" class="btn btn-primary" hidden>Start generation</button>
+      <button id="retryGeneration" class="btn" hidden>Retry failed scenes</button>
+      <button id="fallbackImages" class="btn btn-primary" hidden>Finish with narrated stills</button>
+      <button id="assembleProduction" class="btn btn-primary" hidden>Assemble final</button>
+      <button id="finalVideo" class="btn btn-primary" type="button" hidden>▶ Watch final video</button>
+    </div>
+  </div>
+  {% include "workspace_nav.html" %}
+  <div id="productionNotice" class="alert alert-info" hidden></div>
+  <div id="productionFailure" class="alert alert-danger" role="alert" hidden></div>
+  <div id="recoveryError" class="alert alert-danger" role="alert" hidden></div>
+  <div id="export"></div>
+  <section id="finalPlayer" class="card" hidden>
+    <div class="section-head">
+      <h2>Final video</h2>
+      <a id="downloadFinalVideo" class="btn">Download MP4</a>
+    </div>
+    <video id="finalPlayback" controls playsinline preload="metadata"></video>
+    <p id="finalDuration" class="muted" hidden></p>
+  </section>
+  <div class="production-layout">
+    <div>
+      <section class="card">
+        <div class="section-head"><h2>Production progress</h2><span id="productionStatus"></span></div>
+        <div id="stageTrack" class="stage-track"></div>
+      </section>
+      <section class="card"><div class="section-head"><h2>Media readiness</h2><span id="mediaReadiness"></span></div><div id="taskStatus" class="kv"></div></section>
+      <section class="card">
+        <div class="section-head"><div><h2>Background music</h2><p class="muted">Optional licensed MP3, WAV, FLAC or Ogg. Narration automatically ducks the track.</p></div><span id="musicStatus" class="muted">No track</span></div>
+        <div class="field-grid three music-upload-row">
+          <div><label for="musicFile">Audio file</label><input id="musicFile" type="file" accept="audio/mpeg,audio/wav,audio/flac,audio/ogg,.mp3,.wav,.flac,.ogg"></div>
+          <div><label for="musicVolume">Music level <span id="musicVolumeLabel">14%</span></label><input id="musicVolume" type="range" min="0" max="0.5" step="0.01" value="0.14"></div>
+          <div class="field-action"><button id="uploadMusic" type="button" class="btn">Upload music</button></div>
+        </div>
+      </section>
+      <section class="card" id="shots">
+        <div class="section-head"><h2>Scenes</h2><span id="sceneSummary" class="muted"></span></div>
+        <div id="productionScenes" class="scene-list"></div>
+      </section>
+    </div>
+    <aside class="production-aside">
+      <section class="card" id="story"><h2>Script</h2><div id="scriptStatus"></div><div id="productionScript" class="script-copy"></div><div id="productionBrief" class="brief-copy"></div></section>
+      <section class="card fact-check-card" id="factCheckCard">
+        <div class="section-head">
+          <h2>Fact-check &amp; sources</h2>
+          <span id="factCheckStatus"></span>
+        </div>
+        <p id="factCheckSummary" class="muted">Audit dates, numbers, and claims with grounded citations before publishing.</p>
+        <div id="factCheckClaims" class="fact-claims"></div>
+        <div id="factCheckSources" class="fact-sources"></div>
+        <div class="row-gap fact-check-actions">
+          <button id="runFactCheck" type="button" class="btn btn-small">Verify facts &amp; sources</button>
+          <a id="downloadSources" class="btn btn-small" hidden>Download sources.txt</a>
+        </div>
+      </section>
+    </aside>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}<script src="/static/js/production_detail.js?v=20261223-factcheck"></script>{% endblock %}

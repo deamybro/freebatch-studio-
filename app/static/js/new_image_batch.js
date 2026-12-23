@@ -7,10 +7,26 @@
   let parsedJobs = [];
   let parseWarnings = [];
 
+  const DEFAULT_MODELS = {
+    agnes_image: 'agnes-image-2.1-flash',
+    cloudflare_image: '@cf/black-forest-labs/flux-1-schnell',
+    pollinations_image: 'flux',
+    nvidia_image: 'black-forest-labs/flux.2-klein-4b',
+    ai_horde: '',
+  };
+  const providerEl = document.getElementById('provider');
+  const modelEl = document.getElementById('model');
+  if (providerEl && modelEl) {
+    providerEl.onchange = () => {
+      if (providerEl.value in DEFAULT_MODELS) modelEl.value = DEFAULT_MODELS[providerEl.value];
+      parse();
+    };
+  }
+
   function defaults() {
     return {
       provider: document.getElementById('provider').value,
-      model: document.getElementById('model').value,
+      model: document.getElementById('model').value.trim() || null,
       size: document.getElementById('size').value,
       ratio: document.getElementById('ratio').value,
       output_format: document.getElementById('outputFormat').value,

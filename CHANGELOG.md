@@ -2,6 +2,21 @@
 
 All notable changes to FreeBatch Studio are documented here.
 
+## [Unreleased]
+
+### Changed
+
+- Migrated video generation from retired Agnes Video V2.0 to the currently
+  supported `agnes-video-2.5-flash` API contract.
+- Video generation now uses 4–12 second clips, fixed 720P provider output, and
+  the documented `text`/`keyframe` modes. Final production assembly may still
+  target 1080p.
+
+### Fixed
+
+- Batch summary counters now come from live job states, preventing stale failed
+  or completed totals after retries.
+
 ## [1.0.0] - 2026-08-21
 
 Initial release.

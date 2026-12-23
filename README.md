@@ -1,9 +1,9 @@
 # FreeBatch Studio
 
-A free, local batch-generation studio for images and short videos. Paste a list
-of prompts (or import a CSV), pick free providers, and FreeBatch Studio queues,
-retries, and downloads every output to your disk — with a local web UI and no
-GPU, no Docker, and no cloud subscription required.
+A local-first studio for batch media and complete AI-assisted video
+productions. Plan a script and scene list, generate the shots, synthesize
+narration, assemble with FFmpeg, and control the production from the responsive
+web UI or a narrow remote MCP connector.
 
 ## Tagline
 
@@ -28,7 +28,7 @@ current pricing with the providers before starting a very large batch.
   1:1 / 3:4 / 4:3 / 16:9 / 9:16 / 2:3 / 3:2 / 21:9, output as URL or base64.
 - **Batch image-to-image and multi-image** (Agnes Image 2.1 Flash).
 - **Batch short videos** (Agnes Video V2.0) — text-to-video, image-to-video,
-  and keyframe-to-video; durations 3s/5s/10s/18s, 480p/720p/1080p tiers.
+  and keyframe-to-video through Agnes Video 2.5 Flash; 4–12 second clips at 720P.
 - **AI Horde as a free image fallback** (anonymous mode supported; text-to-image
   only).
 - **Resumable local queue** — pause / resume / cancel / duplicate / retry-failed
@@ -49,6 +49,12 @@ current pricing with the providers before starting a very large batch.
   with per-job states, providers page, settings page, and rotating logs page.
 - **CSRF protection, SSRF guard on remote URLs (HTTPS required by default),
   secret-masked API keys, and secret redaction in logs.**
+- **Production projects** — locked scripts, scene plans, continuity prompts,
+  durable generation/render tasks, narration, subtitles, and final MP4 output.
+- **ChatGPT/MCP control** — eight authenticated, project-level tools with
+  read/write annotations and no shell, arbitrary filesystem, or secret access.
+- **Private reference uploads** — short-lived signed URLs from a private R2/S3
+  bucket; no anonymous public temporary file hosts.
 
 ## Requirements
 
@@ -92,6 +98,14 @@ Everything lives in `.env` (git-ignored). Copy from `.env.example` and edit:
 | `MAX_DOWNLOAD_SIZE_MB` / `MAX_REFERENCE_SIZE_MB` | Download / reference size caps. |
 | `PRICING_STALE_DAYS` / `LARGE_BATCH_WARN_THRESHOLD` | Stale-pricing warnings. |
 | `LOG_LEVEL` | `DEBUG` / `INFO` / `WARNING` / `ERROR`. |
+| `FREEBATCH_ACCESS_TOKEN` | Required for hosted use and Bearer auth for MCP. |
+| `PUBLIC_BASE_URL` / `MCP_ALLOWED_HOSTS` | Public HTTPS origin and exact MCP Host allowlist. |
+| `FFMPEG_PATH` / `FFPROBE_PATH` | Final editing and validation tools. |
+| `PIPER_PATH` / `PIPER_MODEL_PATH` | Optional free local narration. |
+| `GOOGLE_API_KEY` | Server-side Google AI Studio key for automatic planning and narration. Never expose it in the browser. |
+| `GOOGLE_PLANNING_MODEL` | Structured script and scene planner model. |
+| `GOOGLE_TTS_MODEL` / `GOOGLE_TTS_VOICE` | Narration model and voice. |
+| `R2_*` | Optional private reference-image bucket and restricted credentials. |
 
 Secrets are only ever read from the environment; they are never stored in
 SQLite, returned by the API, or written to logs.
@@ -130,6 +144,11 @@ port; `run.py --no-browser` skips auto-opening the browser. Press Ctrl+C to stop
    interval, rate limits, FREE-ONLY mode, ZIP options, log level) and masked
    secret status.
 7. **Logs** (`/logs`) — tail of `logs/app.log` with secrets redacted.
+8. **Productions** (`/productions`) — create and review a complete script/scene
+   plan, approve the release gate, generate scenes, and assemble the final video.
+
+For a cheap, secure VPS layout, private R2 storage, backups, and ChatGPT setup,
+see [Production deployment](docs/PRODUCTION_DEPLOYMENT.md).
 
 ## TXT format
 
@@ -150,7 +169,7 @@ Flexible column order; `prompt` is required. See `examples/image_batch.csv` and
   (pipe-separated for multi-image), `seed`.
 - Video: `type` (`text_to_video` / `image_to_video` / `keyframes`), `provider`,
   `model`, `image_url`, `keyframe_urls` (pipe-separated), `negative_prompt`,
-  `seed`, `duration` (3s/5s/10s/18s), `fps`, `width`, `height`.
+  `seed`, `duration` (4s/5s/8s/10s/12s), `fps`, and `ratio`.
 
 Missing optional columns fall back to the form defaults. Invalid rows are
 reported as preview errors, not silently dropped.
@@ -191,6 +210,10 @@ run.py start.bat setup.bat
   time.
 - Remote image URLs are SSRF-guarded: private/loopback/link-local hosts are
   rejected and HTTPS is required by default.
+- Uploaded references require a private S3-compatible bucket and use expiring
+  signed HTTPS links. The app fails closed when storage is not configured.
+- Hosted deployments require a strong access token; the MCP transport also
+  validates the exact public Host header to resist DNS rebinding.
 - API keys are never logged, stored, or returned to the frontend; the UI shows
   only masked forms (`agn_****7F`).
 - Output filenames are sanitized; ZIP members are validated against traversal;
@@ -199,7 +222,7 @@ run.py start.bat setup.bat
 ## Tests
 
 ```
-.venv\Scripts\python -m pytest            # 273 tests
+.venv\Scripts\python -m pytest            # 310 tests
 .venv\Scripts\python -m pytest --cov=app  # coverage (>= 80% required)
 .venv\Scripts\ruff check app tests scripts run.py
 ```
@@ -212,8 +235,8 @@ keys) and are never part of a normal test run.
 - The app calls remote free providers; it performs **no local AI inference** and
   requires an internet connection.
 - AI Horde is image-only and text-to-image only.
-- image-to-video and keyframes require **publicly accessible HTTPS** image URLs;
-  local files cannot be sent directly.
+- image-to-video and keyframes require a provider-accessible HTTPS URL. Local
+  uploads use private R2/S3 storage with a short-lived signed URL when configured.
 - Agnes Video does not document a cancel endpoint; cancelling stops local
   polling but remote computation may still finish.
 - Live provider calls were not executed during development (no API keys); health

@@ -8,6 +8,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import os
 import socket
 import threading
@@ -21,12 +22,28 @@ def _port_free(host: str, port: int) -> bool:
         return s.connect_ex((host, port)) != 0
 
 
+def _is_loopback_host(host: str) -> bool:
+    if host.lower() == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="FreeBatch Studio launcher")
     parser.add_argument("--host", default=os.environ.get("HOST", "127.0.0.1"))
     parser.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8737")))
     parser.add_argument("--no-browser", action="store_true", help="do not open browser")
     args = parser.parse_args()
+
+    from app.config import get_settings
+
+    if not _is_loopback_host(args.host) and not get_settings().freebatch_access_token:
+        parser.error(
+            "FREEBATCH_ACCESS_TOKEN is required when binding to a non-loopback host"
+        )
 
     url = f"http://{args.host}:{args.port}"
     if not args.no_browser:

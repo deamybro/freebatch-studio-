@@ -10,10 +10,24 @@
   let parsedJobs = [];
   let parseWarnings = [];
 
+  const DEFAULT_VIDEO_MODELS = {
+    agnes_video: 'agnes-video-2.5-flash',
+    pollinations_video: 'wan',
+    nvidia_video: 'nvidia/cosmos3-nano',
+  };
+  const providerEl = document.getElementById('provider');
+  const modelEl = document.getElementById('model');
+  if (providerEl && modelEl) {
+    providerEl.onchange = () => {
+      if (providerEl.value in DEFAULT_VIDEO_MODELS) modelEl.value = DEFAULT_VIDEO_MODELS[providerEl.value];
+      parse();
+    };
+  }
+
   function defaults() {
     return {
-      provider: 'agnes_video',
-      model: 'agnes-video-v2.0',
+      provider: providerEl ? providerEl.value : 'agnes_video',
+      model: modelEl ? (modelEl.value.trim() || null) : 'agnes-video-2.5-flash',
       kind: jobTypeEl.value,
       duration: document.getElementById('duration').value,
       fps: parseInt(document.getElementById('fps').value, 10) || 24,
@@ -235,7 +249,7 @@
         negative_prompt: j.negative_prompt || null,
         provider: j.provider,
         model: j.model,
-        fallback_provider: null,
+        fallback_provider: document.getElementById('fallback')?.value || null,
         max_attempts: maxAttempts,
         requested_settings: j.requested_settings || {},
       })),

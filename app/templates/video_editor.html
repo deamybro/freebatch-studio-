@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <span class="eyebrow">Post-production</span>
+    <h1>AI Video Editor</h1>
+    <p class="page-subtitle">Upload footage, describe the result, review an edit plan, then approve before rendering.</p>
+  </div>
+  <span class="badge badge-{{ 'ok' if media_capabilities.editing_ready else 'warn' }}">
+    {{ 'FFmpeg ready' if media_capabilities.editing_ready else 'Planning mode · FFmpeg not configured' }}
+  </span>
+</div>
+
+<div class="editor-layout">
+  <section class="card">
+    <h2>1. Upload source video</h2>
+    <form id="editorUploadForm">
+      <label for="editTitle">Project title</label>
+      <input id="editTitle" maxlength="160" placeholder="Campaign cut, interview cleanup, social reel…">
+      <label>Video file</label>
+      <div id="editorDropZone" class="drop-zone editor-drop-zone">
+        <div class="drop-zone-inner">
+          <span class="drop-icon">🎬</span>
+          <strong id="editorFileLabel">Drop an MP4, MOV or WebM here</strong>
+          <span>or click to choose a file · maximum {{ max_video_upload_size_mb }}MB</span>
+        </div>
+        <input id="editorFile" type="file" accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm" hidden required>
+      </div>
+      <label for="editInstructions">What should change?</label>
+      <textarea id="editInstructions" rows="6" maxlength="10000" placeholder="Example: Turn this into a punchy 30-second vertical reel, remove pauses, clean the voice, add readable captions, and suggest where B-roll would improve the story."></textarea>
+      <div id="editorUploadError" class="alert alert-danger" hidden></div>
+      <button id="editorUploadButton" class="btn btn-primary" type="submit">Create editing workspace</button>
+    </form>
+  </section>
+
+  <section class="card">
+    <div class="section-head"><div><h2>Recent edits</h2><p class="muted">Projects stay private inside this studio.</p></div></div>
+    <div id="editorProjects" class="editor-project-list"><span class="muted">Loading…</span></div>
+  </section>
+</div>
+
+<section id="editorWorkspace" class="card editor-workspace" hidden>
+  <div class="section-head">
+    <div><span class="eyebrow">Editing workspace</span><h2 id="workspaceTitle">Untitled edit</h2></div>
+    <span id="workspaceStatus" class="badge badge-muted">ready</span>
+  </div>
+  <div class="editor-workspace-grid">
+    <div>
+      <video id="editorPreview" class="editor-video" controls preload="metadata"></video>
+      <div id="editorMetadata" class="editor-metadata"></div>
+    </div>
+    <div>
+      <h3>Requested result</h3>
+      <p id="workspaceInstructions" class="brief-copy"></p>
+      <button id="suggestEdits" class="btn btn-primary" type="button">Build suggested edit plan</button>
+      <div id="analysisSummary" class="banner banner-info editor-analysis" hidden></div>
+      <label for="editPlan">Editable plan (JSON)</label>
+      <textarea id="editPlan" class="editor-plan" rows="18" spellcheck="false" placeholder="Generate or write an edit plan first."></textarea>
+      <div class="row-gap">
+        <button id="saveEditPlan" class="btn" type="button">Save plan</button>
+        <button id="approveEditPlan" class="btn btn-primary" type="button">Approve for rendering</button>
+      </div>
+      <div id="workspaceMessage" class="muted editor-message"></div>
+    </div>
+  </div>
+</section>
+{% endblock %}
+{% block scripts %}<script src="/static/js/video_editor.js?v=20261128a"></script>{% endblock %}

@@ -36,6 +36,18 @@
         body: JSON.stringify(body || {}),
       });
     },
+    async media(path, body) {
+      const headers = { 'X-CSRF-Token': TOKEN };
+      if (!(body instanceof FormData)) headers['Content-Type'] = 'application/json';
+      const response = await fetch(path, {
+        method: 'POST', headers, body: body instanceof FormData ? body : JSON.stringify(body),
+      });
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(typeof data.detail === 'string' ? data.detail : data.detail?.[0]?.msg || 'Media request failed.');
+      }
+      return response.blob();
+    },
     el(tag, attrs, text) {
       const el = document.createElement(tag);
       if (attrs) for (const k in attrs) {
@@ -62,6 +74,9 @@
     badge(state) {
       const map = {
         running: 'ok', paused: 'warn', completed: 'ok', cancelled: 'bad',
+        draft: 'muted', generating: 'warn', ready_to_assemble: 'ok',
+        narrating: 'warn', assembling: 'warn', quality_check: 'warn', needs_attention: 'bad',
+        ready: 'ok', review: 'warn', approved: 'ok',
         pending: 'muted', queued_remote: 'warn', processing: 'warn',
         polling: 'warn', failed: 'bad', completed_job: 'ok',
       };

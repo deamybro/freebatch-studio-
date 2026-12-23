@@ -12,6 +12,9 @@ venv/
 htmlcov/
 .ruff_cache/
 
+# Workspace-local media runtime (downloaded and checksum-verified separately)
+tools/ffmpeg/
+
 # App runtime data
 data/
 logs/
@@ -23,3 +26,8 @@ Thumbs.db
 # IDE
 .idea/
 .vscode/
+.codex/
+
+# Local reference videos & scratch notes (never push large binaries)
+/*.mp4
+New Text Document.txt

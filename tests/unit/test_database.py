@@ -46,6 +46,48 @@ class TestSettings:
         assert db.get_setting("csrf_secret") is not None
 
 
+class TestMigrationsAndIdempotency:
+    def test_schema_migration_applied(self, db):
+        row = db._query_one("SELECT MAX(version) AS version FROM schema_migrations")
+        assert row["version"] == 17
+        columns = {row["name"] for row in db._query("PRAGMA table_info(jobs)")}
+        assert {"poll_lease_owner", "poll_lease_until"} <= columns
+        prod_columns = {row["name"] for row in db._query("PRAGMA table_info(productions)")}
+        assert {
+            "style_preset", "framing_mode", "captions_enabled", "media_provider",
+            "sfx_enabled", "multi_voice_enabled", "caption_style", "music_style",
+            "render_engine", "explainer_spec", "fact_check_json",
+        } <= prod_columns
+
+    def test_video_edit_project_lifecycle(self, db, tmp_path):
+        project_id = db.create_edit_project(
+            "Interview cleanup", "interview.mp4", str(tmp_path / "interview.mp4"),
+            2048, "Remove pauses", {"duration_seconds": 12.5, "has_audio": True},
+        )
+        project = db.get_edit_project(project_id)
+        assert project["status"] == "ready"
+        assert db.count_edit_projects() == 1
+
+        plan = {"version": 1, "actions": [{"type": "pacing_review"}]}
+        db.save_edit_suggestion(project_id, {"ai_connected": False}, plan)
+        assert db.get_edit_project(project_id)["status"] == "review"
+        db.approve_edit_plan(project_id)
+        approved = db.get_edit_project(project_id)
+        assert approved["status"] == "approved"
+        assert approved["approved_at"] is not None
+
+    def test_idempotency_lifecycle(self, db):
+        first = db.reserve_idempotency("request-1", "create_batch", "hash-a")
+        assert first["reserved"] is True
+        second = db.reserve_idempotency("request-1", "create_batch", "hash-a")
+        assert second["reserved"] is False
+        db.complete_idempotency(
+            "request-1", "create_batch", "batch", 42, {"id": 42},
+        )
+        completed = db.reserve_idempotency("request-1", "create_batch", "hash-a")
+        assert completed["resource_id"] == 42
+
+
 class TestProviderMetadata:
     def test_seed_and_read(self, db):
         db.seed_provider_metadata(
@@ -80,6 +122,71 @@ class TestProviderMetadata:
         db.touch_provider_verified("a", "m")
         rows = db.provider_metadata()
         assert rows[0]["last_verified"] is not None
+
+
+class TestProductions:
+    def _create(self, db):
+        return db.create_production(
+            "Launch film", "A concise product story", "16:9", "1080p", 24,
+            "en", "narrator", 10, "Opening. Then resolution.",
+            [
+                {
+                    "title": "Hook", "narration": "Something changed.",
+                    "visual_prompt": "A cinematic sunrise over a modern city",
+                    "duration_seconds": 5, "transition": "cut",
+                },
+                {
+                    "title": "Resolution", "narration": "Here is what followed.",
+                    "visual_prompt": "People collaborating in a bright studio",
+                    "duration_seconds": 5, "transition": "crossfade",
+                },
+            ],
+        )
+
+    def test_create_production_is_atomic(self, db):
+        pid = self._create(db)
+        production = db.get_production(pid)
+        assert production["status"] == "draft"
+        assert db.production_script(pid)["version"] == 1
+        scenes = db.production_scenes(pid)
+        assert [scene["scene_index"] for scene in scenes] == [0, 1]
+        assert db.production_events(pid)[0]["event_type"] == "created"
+
+    def test_approve_and_start_generation(self, db):
+        pid = self._create(db)
+        db.approve_production_script(pid)
+        assert db.production_script(pid)["status"] == "approved"
+        bid = db.create_batch("generation", "video", None)
+        db.create_jobs(
+            bid,
+            [
+                _job(0, provider="agnes_video", job_type="text_to_video"),
+                _job(1, provider="agnes_video", job_type="text_to_video"),
+            ],
+        )
+        jobs = db.list_jobs(bid)
+        db.start_production_generation(pid, bid, [job["id"] for job in jobs])
+        assert db.get_production(pid)["status"] == "generating"
+        assert all(scene["generation_job_id"] for scene in db.production_scenes(pid))
+
+    def test_sync_marks_ready_to_assemble(self, db):
+        pid = self._create(db)
+        db.approve_production_script(pid)
+        bid = db.create_batch("generation", "video", None)
+        db.create_jobs(
+            bid,
+            [
+                _job(0, provider="agnes_video", job_type="text_to_video"),
+                _job(1, provider="agnes_video", job_type="text_to_video"),
+            ],
+        )
+        jobs = db.list_jobs(bid)
+        db.start_production_generation(pid, bid, [job["id"] for job in jobs])
+        for index, job in enumerate(jobs):
+            db.finalize_job(job["id"], f"{bid}/{index}.mp4", {}, None, "m")
+        db.sync_production_generation(pid)
+        assert db.get_production(pid)["status"] == "ready_to_assemble"
+        assert db.production_scenes(pid)[0]["visual_asset_path"].endswith("0.mp4")
 
 
 class TestBatches:
@@ -233,6 +340,20 @@ class TestJobs:
         remote = db.pick_remote_jobs()
         assert len(remote) == 1
         assert remote[0]["id"] == job["id"]
+
+    def test_remote_poll_lease_is_atomic(self, db):
+        bid = _seed(db)
+        job = db.list_jobs(bid)[0]
+        db.set_job_submitted_remote(job["id"], "t", None, {}, "m")
+        assert db.claim_remote_poll(
+            job["id"], "worker-a", "2999-01-01T00:00:00+00:00",
+        ) is True
+        assert db.claim_remote_poll(
+            job["id"], "worker-b", "2999-01-01T00:00:00+00:00",
+        ) is False
+        assert db.pick_remote_jobs() == []
+        db.release_remote_poll(job["id"], "worker-a")
+        assert len(db.pick_remote_jobs()) == 1
 
 
 class TestEvents:

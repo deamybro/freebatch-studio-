@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-head">
+  <div><a class="workspace-back" href="/productions/{{ production_id }}">{{ production.title }}</a>
+    <h1>Thumbnail maker</h1><p class="page-subtitle">Choose an image, set the headline, and preview what viewers will see.</p>
+  </div>
+</div>
+{% include "workspace_nav.html" %}
+<div id="thumbnailWorkspace" class="workspace-grid" data-production-id="{{ production_id }}" data-series-id="{{ production.series_id or '' }}">
+  <section class="card workspace-panel" aria-labelledby="thumbnailPreviewHeading">
+    <div class="section-head"><h2 id="thumbnailPreviewHeading">Preview</h2><button type="button" id="smallPreview" class="btn" aria-pressed="false">Phone size</button></div>
+    <div class="thumbnail-preview">
+      <canvas id="thumbnailCanvas" width="1280" height="720" role="img" aria-label="Thumbnail preview">Thumbnail preview requires canvas support.</canvas>
+    </div>
+    <div class="row-gap workspace-action">
+      <button class="btn btn-primary" id="saveThumbnail" type="button" disabled>Save thumbnail</button>
+      <a href="/api/productions/{{ production_id }}/thumbnail?download=true" class="btn" id="downloadThumbnail" {% if not thumbnail_saved %}hidden{% endif %}>Download saved JPG</a>
+    </div>
+    {% if thumbnail_saved %}<details class="workspace-action"><summary>Show saved thumbnail</summary><img class="saved-thumbnail" alt="Previously saved thumbnail" src="/api/productions/{{ production_id }}/thumbnail"></details>{% endif %}
+    <p id="thumbnailStatus" class="alert" role="status" hidden></p>
+  </section>
+  <section class="card">
+    <h2>Background image</h2>
+    <label for="thumbnailFile">Upload artwork</label><input type="file" id="thumbnailFile" accept="image/jpeg,image/png,image/webp">
+    <label for="thumbnailScene">Use a generated still</label>
+    <select id="thumbnailScene">
+      <option value="">Choose a finished image</option>
+      {% for scene in scenes if scene.status == 'completed' and scene.generation_provider == 'agnes_image' %}
+      <option value="{{ scene.generation_job_id }}">{{ scene.title or 'Scene ' ~ (scene.scene_index + 1) }}</option>
+      {% endfor %}
+    </select>
+    {% if production.final_output_path %}
+    <label for="thumbnailSecond">Frame from final video (seconds)</label>
+    <div class="thumbnail-frame-row"><input id="thumbnailSecond" type="number" value="0" min="0" max="7200" step=".1">
+      <button id="useFrame" class="btn" type="button">Use frame</button></div>
+    {% endif %}
+    <details class="workspace-action">
+      <summary>Generate new artwork</summary>
+      <label for="artPrompt">Artwork direction</label>
+      <textarea id="artPrompt" rows="3" maxlength="1000" placeholder="Close-up of a glowing scroll in a dark mountain temple"></textarea>
+      <p class="muted">Use saved character names to match their portraits.</p>
+      <button id="generateArt" class="btn" type="button">Generate artwork</button>
+      <a id="artBatch" hidden>Open image job</a>
+    </details>
+    <h2 class="workspace-action">Layout</h2>
+    <label for="thumbnailTitle">Headline</label><input id="thumbnailTitle" value="{{ production.title[:62] }}" maxlength="62">
+    <div class="field-grid two">
+      <div><label for="thumbnailFormat">Format</label><select id="thumbnailFormat"><option value="wide">YouTube · 16:9</option><option value="tall" {% if production.aspect_ratio == '9:16' %}selected{% endif %}>Shorts · 9:16</option></select></div>
+      <div><label for="thumbnailLayout">Text placement</label><select id="thumbnailLayout"><option value="left">Left</option><option value="bottom">Bottom</option><option value="none">Image only</option></select></div>
+    </div>
+    <label for="thumbnailColor">Headline color</label><input id="thumbnailColor" type="color" value="#ffffff">
+    <label for="thumbnailCrop">Horizontal crop</label><input id="thumbnailCrop" type="range" min="0" max="100" value="50">
+  </section>
+</div>
+{% endblock %}
+{% block scripts %}<script src="/static/js/workspace_thumbnail.js"></script>{% endblock %}

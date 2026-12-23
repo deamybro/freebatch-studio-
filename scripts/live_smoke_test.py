@@ -10,7 +10,7 @@ Requirements:
 What it does (minimal, free-cost safe):
   1. One Agnes Image 1K generation
   2. One small AI Horde image (anonymous or keyed)
-  3. One short Agnes Video (3s) - only when RUN_LIVE_VIDEO=1
+  3. One short Agnes Video 2.5 Flash (4s) - only when RUN_LIVE_VIDEO=1
 
 Safety:
   - refuses to run if FREE_ONLY_MODE is off
@@ -126,19 +126,19 @@ async def main() -> None:
 
         # --- 3. Agnes Video (optional) ----------------------------------
         if RUN_VIDEO:
-            banner("TEST 3: Agnes Video V2.0 - one short 3s text-to-video")
-            check_safety(state, "agnes_video", "agnes-video-v2.0")
+            banner("TEST 3: Agnes Video 2.5 Flash - one short 4s text-to-video")
+            check_safety(state, "agnes_video", "agnes-video-2.5-flash")
             b3 = state.db.create_batch(f"live-agnes-video-{int(time.time())}",
                                        "video", None, pricing_acknowledged=True)
             state.db.create_jobs(b3, [{
                 "job_index": 0, "type": "text_to_video",
                 "prompt": "A cat stretching on a windowsill, soft light",
                 "negative_prompt": None, "provider": "agnes_video",
-                "model": "agnes-video-v2.0", "fallback_provider": None,
+                "model": "agnes-video-2.5-flash", "fallback_provider": None,
                 "max_attempts": 1,
                 "requested_settings": {
-                    "duration": "3s", "num_frames": 81, "fps": 24,
-                    "ratio": "16:9", "tier": "480p", "width": 832, "height": 448,
+                    "duration": "4s", "seconds": 4, "fps": 24,
+                    "ratio": "16:9", "tier": "720p",
                 },
             }])
             ok3 = await wait_for_batch(state, b3, timeout=1800)
